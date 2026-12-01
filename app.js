@@ -206,7 +206,8 @@ $("speak").addEventListener("click",()=>{ if(!("speechSynthesis" in window)) ret
 
 /* ---------- Google Sheets sync (Apps Script web app) ---------- */
 $("syncUrl").value=S.settings.syncUrl||"";
-$("saveSync").addEventListener("click",()=>{ const u=$("syncUrl").value.trim(); if(u&&!/^https:\/\/script\.google\.com\//.test(u)) return toast("URL must start with https://script.google.com/"); S.settings.syncUrl=u; persist(); toast("Sync URL saved"); syncNow(); });
+$("saveSync").addEventListener("click",()=>{ const u=$("syncUrl").value.trim(); if(u&&!/^https:\/\/script\.google(usercontent)?\.com\//.test(u)) return toast("URL must start with https://script.google.com/");
+  if(u&&!/\/exec(\?.*)?$/.test(u)){ $("syncStatus").textContent="✗ That isn't the Web app URL. In Apps Script: Deploy → Manage deployments → copy the URL that ends in /exec (not the editor link or a /dev URL)."; return; } S.settings.syncUrl=u; persist(); toast("Sync URL saved"); syncNow(true); });
 $("syncNow").addEventListener("click",()=>syncNow(true));
 let syncing=false, syncTimer=null;
 const queueSync=()=>{ clearTimeout(syncTimer); syncTimer=setTimeout(syncNow,800); };
@@ -214,12 +215,21 @@ async function syncNow(manual){ const url=S.settings.syncUrl; const pend=S.sessi
   if(!url){ $("syncStatus").textContent="No sync URL set — data is on this phone only."; return; }
   if(syncing) return; if(!navigator.onLine){ $("syncStatus").textContent=`Offline — ${pend.length} session(s) waiting.`; return; }
   syncing=true; $("syncStatus").textContent="Syncing…";
+  const body=JSON.stringify({athletes:S.athletes.map(({id,name,event,junior,consent,bands})=>({id,name,event,junior,consent,bands})),sessions:pend.map(({raw,synced,...s})=>s)});
+  const done=msg=>{ pend.forEach(s=>s.synced=true); S.settings.lastSync=new Date().toISOString(); persist(); $("syncStatus").textContent=msg; if(manual) toast("Synced to Google Sheets"); };
   try{
-    // Apps Script web apps do not return CORS headers, so the request is sent "no-cors": delivery is confirmed by the request completing.
-    await fetch(url,{method:"POST",mode:"no-cors",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({athletes:S.athletes.map(({id,name,event,junior,consent,bands})=>({id,name,event,junior,consent,bands})),sessions:pend.map(({raw,synced,...s})=>s)})});
-    pend.forEach(s=>s.synced=true); persist(); S.settings.lastSync=new Date().toISOString(); persist();
-    $("syncStatus").textContent=`Synced ${pend.length} session(s) · ${new Date().toLocaleString()}`; if(manual) toast("Synced to Google Sheets");
-  }catch{ $("syncStatus").textContent=`Sync failed — ${pend.length} session(s) waiting. Will retry.`; }
+    // text/plain POST is a "simple" request, so the Apps Script reply can be read and checked.
+    const r=await fetch(url,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body,redirect:"follow"});
+    const txt=await r.text(); let j=null; try{ j=JSON.parse(txt); }catch{}
+    if(j&&j.ok) done(`✓ Synced ${S.athletes.length} athlete(s) and ${pend.length} session(s) · ${new Date().toLocaleString()}`);
+    else if(/accounts\.google\.com|ServiceLogin|Sign in/i.test(txt)) $("syncStatus").textContent="✗ Google asked for a sign-in. In Apps Script: Deploy → Manage deployments → edit → Who has access: Anyone (not 'Anyone with Google account') → Deploy.";
+    else if(/Script function not found: doPost/i.test(txt)) $("syncStatus").textContent="✗ The script has no doPost. Paste the full google-sheets-sync.gs code, Save, then Deploy → New deployment.";
+    else $("syncStatus").textContent="✗ The sheet replied with an error: "+txt.replace(/<[^>]+>/g," ").replace(/\s+/g," ").trim().slice(0,220);
+  }catch(err){
+    // Could not read the reply (network or browser block): fall back to a blind send so data still goes out.
+    try{ await fetch(url,{method:"POST",mode:"no-cors",headers:{"Content-Type":"text/plain;charset=utf-8"},body}); done(`Sent ${pend.length} session(s), but the sheet's reply couldn't be read. Check the Sessions/Athletes tabs.`); }
+    catch{ $("syncStatus").textContent=`✗ Sync failed (no connection to Google). ${pend.length} session(s) waiting; will retry.`; }
+  }
   syncing=false; }
 window.addEventListener("online",()=>syncNow());
 
