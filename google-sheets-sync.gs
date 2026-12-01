@@ -5,6 +5,7 @@
  * Deploy → copy the Web app URL into Jarvis → Settings → Sync URL.
  * The URL works like a password: anyone with it can add rows, so don't share it.
  */
+const SHEET_ID = "1f0gvS7maQGUR71ZTPDyD9XSJxkp5c7dbjQtYoSrzVz8"; // Jarvis Data
 const SESSION_HEADERS = ["id","athlete","athleteId","date","phase","height_cm","mass_kg","bmi","sum7","sum8","lmi",
   "triceps","subscapular","biceps","iliac_crest","supraspinale","abdominal","front_thigh","medial_calf","saved_at","synced_at"];
 const ATHLETE_HEADERS = ["id","name","event","junior","consent","bands_json","updated_at"];
@@ -14,7 +15,8 @@ function doPost(e) {
   lock.waitLock(20000);
   try {
     const data = JSON.parse(e.postData.contents);
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    // Works whether the script was opened from the sheet (Extensions → Apps Script) or created separately.
+    const ss = SpreadsheetApp.getActiveSpreadsheet() || SpreadsheetApp.openById(SHEET_ID);
     const now = new Date();
     (data.athletes || []).forEach(a => upsert_(sheet_(ss, "Athletes", ATHLETE_HEADERS), a.id,
       [a.id, a.name, a.event || "", !!a.junior, !!a.consent, JSON.stringify(a.bands || {}), now]));
