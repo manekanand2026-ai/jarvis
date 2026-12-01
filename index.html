@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#060b16">
+<title>Jarvis</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<style>
+:root{color-scheme:dark;--bg:#060b16;--panel:#0c1526;--line:#1c2a44;--ink:#e6f1ff;--mute:#8aa0bf;--cy:#3fdcff;--cyd:#0b2a3a;--co:#ff7a5c;--ok:#4be39a;--skin:#12223a}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding-bottom:calc(72px + env(safe-area-inset-bottom))}
+header{position:sticky;top:0;z-index:5;background:#060b16ee;backdrop-filter:blur(8px);border-bottom:1px solid var(--line);padding:calc(10px + env(safe-area-inset-top)) 14px 10px;display:flex;gap:10px;align-items:center}
+.orb{width:34px;height:34px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#bff4ff,var(--cy) 40%,#06425a 75%);box-shadow:0 0 18px #3fdcff88;flex:none}
+header h1{font-size:19px;margin:0;letter-spacing:.3px}header .sub{font-size:12px;color:var(--mute)}
+header select{margin-left:auto;max-width:48%}
+main{max-width:980px;margin:0 auto;padding:14px}
+nav{position:fixed;bottom:0;left:0;right:0;display:grid;grid-template-columns:repeat(5,1fr);background:#0a1222;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);z-index:6}
+nav button{background:none;border:0;color:var(--mute);font-size:12px;padding:8px 2px;min-height:58px;display:flex;flex-direction:column;align-items:center;gap:2px}
+nav button b{font-size:20px;line-height:1}nav button.on{color:var(--cy)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:14px}
+h2{font-size:18px;margin:0 0 10px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
+label.f{display:flex;flex-direction:column;font-size:12px;color:var(--mute);gap:4px;flex:1 1 120px}
+input,select,button,textarea{font:inherit;font-size:16px;color:var(--ink)}
+input,select,textarea{background:#08101e;border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:44px;width:100%}
+button{min-height:44px;border-radius:10px;border:1px solid var(--line);background:#101c31;padding:8px 14px;cursor:pointer}
+button.pri{background:var(--cy);border-color:var(--cy);color:#04121c;font-weight:700}
+button.mic.on{background:var(--co);border-color:var(--co);color:#fff}
+button[disabled]{opacity:.45}
+:focus-visible{outline:2px solid var(--cy);outline-offset:2px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left}
+.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.site td input{width:62px;min-height:42px;padding:6px;text-align:right}
+tr.site.sel td:first-child{color:var(--cy);font-weight:700}
+.big{font-size:52px;line-height:1;color:var(--cy);font-weight:700}
+.kv{display:grid;grid-template-columns:1fr auto;gap:6px 12px;margin-top:10px}.kv b{text-align:right;font-variant-numeric:tabular-nums}
+.tag{display:inline-block;padding:3px 10px;border-radius:99px;font-size:13px;background:var(--cyd);color:var(--cy)}
+.tag.warn{background:#3a1510;color:var(--co)}.tag.good{background:#0e2e20;color:var(--ok)}
+.note{font-size:13px;color:var(--mute)}.flag{color:var(--co);font-size:14px}
+.guide{margin-top:8px;padding:12px;border-radius:12px;background:var(--cyd);font-size:14px}.guide b{color:var(--cy)}
+.map{position:relative;aspect-ratio:440/470;width:100%}.map svg{position:absolute;inset:0;width:100%;height:100%}
+.spark{position:relative;height:170px}.spark svg{position:absolute;inset:0;width:100%;height:100%}
+.cam{position:relative;width:100%;background:#000;border-radius:14px;overflow:hidden;aspect-ratio:3/4}
+.cam video,.cam canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}.seg button{border:0;border-radius:0;flex:1}.seg button.on{background:var(--cy);color:#04121c;font-weight:700}
+ul.nut{margin:6px 0 0;padding-left:18px}ul.nut li{margin:4px 0}
+dialog{border:1px solid var(--line);border-radius:16px;background:var(--panel);color:var(--ink);width:calc(100% - 24px);max-width:520px}
+dialog::backdrop{background:#000a}
+.toast{position:fixed;left:50%;bottom:calc(80px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#132238;border:1px solid var(--cy);padding:10px 16px;border-radius:12px;z-index:9;font-size:14px}
+@media(min-width:760px){.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}.cols>.card{margin-bottom:0}}
+</style>
+</head>
+<body>
+<header>
+  <div class="orb" aria-hidden="true"></div>
+  <div><h1>Jarvis</h1><div class="sub">Body composition · SSPL</div></div>
+  <select id="ath" aria-label="Athlete"></select>
+</header>
+
+<main>
+<!-- MEASURE -->
+<section id="tab-measure">
+  <p id="consent" class="flag"></p>
+  <div class="card">
+    <div class="row">
+      <label class="f">Date<input type="date" id="date"></label>
+      <label class="f">Phase<select id="phase"><option>GPP</option><option>SPP</option><option>Pre-comp</option><option>Peak</option></select></label>
+      <label class="f">Height (cm)<input id="ht" inputmode="decimal"></label>
+      <label class="f">Mass (kg)<input id="mass" inputmode="decimal"></label>
+    </div>
+  </div>
+  <div class="cols">
+    <div class="card">
+      <div class="row" style="justify-content:space-between;align-items:center"><h2 style="margin:0">Site log (mm)</h2><button id="mic" class="mic" hidden>🎙 Speak</button></div>
+      <p class="note" id="micnote">Say: “triceps 8.2 8.4, subscapular 9.1 9.0, mass 69.2”</p>
+      <p class="note" id="heard"></p>
+      <table id="sites"><thead><tr><th>Site</th><th class="n">1st</th><th class="n">2nd</th><th class="n">3rd</th><th class="n">Used</th></tr></thead><tbody></tbody></table>
+      <p class="note">2 readings → mean; >5% apart → take a 3rd → median (ISAK).</p>
+    </div>
+    <div class="card">
+      <h2>Result</h2>
+      <div class="note">Sum of 7 (excl. iliac crest)</div>
+      <div class="big" id="s7">—</div>
+      <div class="kv">
+        <span>Sum of 8</span><b id="s8">—</b>
+        <span>Lean Mass Index</span><b id="lmi">—</b>
+        <span>BMI (kg/m²)</span><b id="bmi">—</b>
+        <span>Σ7 change vs last</span><b id="d7">—</b>
+        <span>LMI change vs last</span><b id="dl">—</b>
+      </div>
+      <p id="bandline" style="margin:12px 0 6px"></p>
+      <div class="row"><button class="pri" id="save">Save session</button><button id="speak">🔊 Read result</button><button id="clear">Clear</button></div>
+      <p class="flag" id="warn"></p>
+    </div>
+  </div>
+  <div class="card" style="margin-top:14px">
+    <h2>Site map · athlete's right side</h2>
+    <div class="map"><svg id="body" viewBox="0 0 440 470" aria-label="Skinfold sites, front and back"></svg></div>
+    <div id="guide" class="guide"></div>
+  </div>
+  <div class="card"><h2>Nutrition guidance</h2><div id="nut" class="note">Enter body mass and readings.</div></div>
+</section>
+
+<!-- CAMERA -->
+<section id="tab-camera" hidden>
+  <div class="card">
+    <h2>Camera site guide</h2>
+    <p class="note">Stand the athlete 2–3 m away, full body in frame, in anatomical position. Jarvis estimates each site from body landmarks and overlays a target so you can compare with your pen mark. Estimates only — your ISAK landmarking is the reference.</p>
+    <div class="row" style="margin:10px 0">
+      <div class="seg" style="flex:1"><button id="vFront" class="on">Front view</button><button id="vBack">Back view</button></div>
+      <button id="camBtn" class="pri">Start camera</button>
+    </div>
+    <div class="cam"><video id="vid" playsinline muted></video><canvas id="cv"></canvas></div>
+    <p class="note" id="camStatus">Camera off.</p>
+  </div>
+</section>
+
+<!-- HISTORY -->
+<section id="tab-history" hidden>
+  <div class="card"><h2>Trend</h2><div class="spark"><svg id="spark"></svg></div><p class="note">Cyan: Σ7 (mm) · Coral dashed: LMI · Shaded: current-phase band</p></div>
+  <div class="card">
+    <div class="row" style="justify-content:space-between;align-items:center"><h2 style="margin:0">History</h2><button id="csv">Copy CSV</button></div>
+    <div style="overflow-x:auto"><table id="hist"><thead><tr><th>Date</th><th>Phase</th><th class="n">Ht</th><th class="n">Mass</th><th class="n">BMI</th><th class="n">Σ7</th><th class="n">Σ8</th><th class="n">LMI</th><th></th></tr></thead><tbody></tbody></table></div>
+  </div>
+</section>
+
+<!-- ATHLETES -->
+<section id="tab-athletes" hidden>
+  <div class="card">
+    <div class="row" style="justify-content:space-between;align-items:center"><h2 style="margin:0">Athletes</h2><button class="pri" id="addAth">Add athlete</button></div>
+    <table id="athList"><tbody></tbody></table>
+  </div>
+</section>
+
+<!-- SETTINGS -->
+<section id="tab-settings" hidden>
+  <div class="card">
+    <h2>Google Sheets sync</h2>
+    <p class="note">Paste the Web App URL from the Apps Script set-up (see README). Every saved session is copied to your Sheet; offline sessions sync later.</p>
+    <label class="f">Sync URL<input id="syncUrl" placeholder="https://script.google.com/macros/s/…/exec"></label>
+    <div class="row" style="margin-top:10px"><button id="saveSync">Save URL</button><button id="syncNow" class="pri">Sync now</button></div>
+    <p class="note" id="syncStatus"></p>
+  </div>
+  <div class="card">
+    <h2>Backup</h2>
+    <p class="note">All data lives on this phone. Export a backup file regularly.</p>
+    <div class="row"><button id="exp">Export backup (.json)</button><label class="f" style="flex:0 0 auto"><span>Import backup</span><input type="file" id="imp" accept="application/json"></label></div>
+  </div>
+  <div class="card note">
+    LMI = mass ÷ Σ7<sup>x</sup> (Slater et al., BJSM 2006; x = 0.14 default). Nutrition ranges follow the ACSM/AND/DC 2016 position stand: general guidance, not a meal plan. Use an accredited sports dietitian for individual plans. Juniors: trends only, no mm targets, no energy deficits. Version 1.0.
+  </div>
+</section>
+</main>
+
+<nav>
+  <button data-tab="measure" class="on"><b>◉</b>Measure</button>
+  <button data-tab="camera"><b>⌖</b>Camera</button>
+  <button data-tab="history"><b>↗</b>History</button>
+  <button data-tab="athletes"><b>☰</b>Athletes</button>
+  <button data-tab="settings"><b>⚙</b>Settings</button>
+</nav>
+
+<dialog id="dlg"><form id="af" method="dialog">
+  <h2 id="dlgT">Athlete</h2>
+  <div class="row"><label class="f" style="flex:2">Name<input id="aName" required></label><label class="f">Event<input id="aEvent"></label></div>
+  <p><label><input type="checkbox" id="aJr" style="width:auto;min-height:0"> Junior (under 18): trends only</label></p>
+  <p><label><input type="checkbox" id="aCons" style="width:auto;min-height:0"> Body-measurement consent signed</label></p>
+  <div class="row"><label class="f">LMI exponent<input id="aExp" inputmode="decimal"></label></div>
+  <p class="note">Σ7 target bands (mm), coach-set per phase. Leave blank if unknown.</p>
+  <div id="bands"></div>
+  <div class="row" style="margin-top:10px"><button class="pri" value="ok">Save</button><button value="cancel" formnovalidate>Cancel</button></div>
+</form></dialog>
+
+<script src="app.js"></script>
+<script type="module" src="camera.js"></script>
+</body>
+</html>

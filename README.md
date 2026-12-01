@@ -1,0 +1,50 @@
+# Jarvis: standalone app (v1.0)
+
+An installable app (PWA) for Android. It works offline. Data stays on your phone, with an optional copy sent to Google Sheets.
+
+## What's inside
+| File | What it does |
+|---|---|
+| `index.html` | The app screens: Measure, Camera, History, Athletes, Settings |
+| `app.js` | Calculations (Σ7, Σ8, LMI, BMI, ISAK mean/median rule), phase bands, nutrition, voice input, history, sync, backup |
+| `camera.js` | Camera site guide, using MediaPipe Pose running on the phone. No cost, and no video leaves the device |
+| `sw.js`, `manifest.json`, `icons/` | Make it installable and let it work offline |
+| `google-sheets-sync.gs` | Paste into Google Apps Script to receive the data in a Sheet |
+
+## 1. Put it online (free, about 10 minutes, on your laptop)
+The camera, microphone and install all need an HTTPS address. **GitHub Pages** is free:
+1. Create a free account at github.com.
+2. Click **New repository**, name it `jarvis`, set it to **Public** and click Create.
+3. Click **uploading an existing file**, drag in **all the files and the `icons` folder** from this zip, then click **Commit changes**.
+4. Go to **Settings → Pages → Source: Deploy from a branch → Branch: main / (root) → Save**.
+5. After 1–2 minutes your app is at `https://<your-username>.github.io/jarvis/`.
+
+The repository is public, but your **athlete data is not in it**. Data lives only on your phone and in your Google Sheet.
+
+## 2. Install on your Android phone
+1. Open the address in **Chrome**.
+2. Tap **⋮ → Add to Home screen → Install**.
+3. Jarvis opens full-screen with its own icon. Open the **Camera** tab once while online so the pose model downloads. After that it works offline.
+
+## 3. Turn on Google Sheets sync
+1. Create a new Google Sheet, for example "Jarvis Data".
+2. **Extensions → Apps Script**. Delete the sample code, paste in `google-sheets-sync.gs` and click **Save**.
+3. **Deploy → New deployment → ⚙ Web app**. Set Execute as **Me** and Who has access **Anyone**, then click **Deploy** and approve the permissions.
+4. Copy the **Web app URL** into Jarvis → **Settings → Sync URL → Save URL**.
+5. The **Sessions** and **Athletes** tabs fill in automatically. Sessions saved offline sync when the phone is back online.
+
+Treat the sync URL like a password and don't share it.
+
+## 4. First use
+- **Athletes → Edit**: tick **Body-measurement consent signed**. Saving is blocked until you do.
+- Set Σ7 bands per phase once each athlete has a baseline. Juniors (Levy) get trends only.
+- **Measure**: type readings, or tap **🎙 Speak** and say "triceps 8.2 8.4, subscapular 9.1 9.0, height 178, mass 69.2".
+- **Settings → Export backup** regularly. Clearing Chrome's site data deletes data held on the phone.
+
+## Updating the app
+Replace the changed files in the GitHub repository. Phones pick up the new version the next time Jarvis opens online.
+
+## Known limits (v1)
+- Camera site positions are **estimates** from body landmarks: good for checking a pen mark is in the right area, not for mm-level landmarking. ISAK palpation stays the reference.
+- The camera guide works best facing the athlete square-on, full body in frame, in good light.
+- Voice entry needs Chrome on Android and an internet connection (Google's speech service).
