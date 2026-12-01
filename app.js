@@ -127,6 +127,7 @@ $("dlg").addEventListener("close",()=>{ if($("dlg").returnValue!=="ok") return;
   const name=$("aName").value.trim(); if(!name) return;
   const bands={}; document.querySelectorAll("#bands input").forEach(i=>{ (bands[i.dataset.p]??=[null,null])[i.dataset.i]=num(i.value); });
   const body={name,event:$("aEvent").value.trim(),junior:$("aJr").checked,consent:$("aCons").checked,exp:num($("aExp").value)||0.14,bands};
+  body.updatedAt=new Date().toISOString();
   if(editing) Object.assign(editing,body); else { const id=name.toLowerCase().replace(/[^a-z0-9]+/g,"-")+"-"+Date.now().toString(36); S.athletes.push({id,...body}); $("ath").value=id; cur={id}; }
   persist(); renderAth(); queueSync(); });
 
@@ -215,13 +216,13 @@ async function syncNow(manual){ const url=S.settings.syncUrl; const pend=S.sessi
   if(!url){ $("syncStatus").textContent="No sync URL set — data is on this phone only."; return; }
   if(syncing) return; if(!navigator.onLine){ $("syncStatus").textContent=`Offline — ${pend.length} session(s) waiting.`; return; }
   syncing=true; $("syncStatus").textContent="Syncing…";
-  const body=JSON.stringify({athletes:S.athletes.map(({id,name,event,junior,consent,bands})=>({id,name,event,junior,consent,bands})),sessions:pend.map(({raw,synced,...s})=>s)});
+  const body=JSON.stringify({athletes:S.athletes.map(({id,name,event,junior,consent,bands,exp,updatedAt})=>({id,name,event,junior,consent,bands,exp,updatedAt:updatedAt||"2000-01-01T00:00:00.000Z"})),sessions:pend.map(({synced,...s})=>s)});
   const done=msg=>{ pend.forEach(s=>s.synced=true); S.settings.lastSync=new Date().toISOString(); persist(); $("syncStatus").textContent=msg; if(manual) toast("Synced to Google Sheets"); };
   try{
     // text/plain POST is a "simple" request, so the Apps Script reply can be read and checked.
     const r=await fetch(url,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body,redirect:"follow"});
     const txt=await r.text(); let j=null; try{ j=JSON.parse(txt); }catch{}
-    if(j&&j.ok) done(`✓ Synced ${S.athletes.length} athlete(s) and ${pend.length} session(s) · ${new Date().toLocaleString()}`);
+    if(j&&j.ok){ done(`✓ Sent ${pend.length} session(s)`); await pull(url,manual,pend.length); }
     else if(/accounts\.google\.com|ServiceLogin|Sign in/i.test(txt)) $("syncStatus").textContent="✗ Google asked for a sign-in. In Apps Script: Deploy → Manage deployments → edit → Who has access: Anyone (not 'Anyone with Google account') → Deploy.";
     else if(/Script function not found: doPost/i.test(txt)) $("syncStatus").textContent="✗ The script has no doPost. Paste the full google-sheets-sync.gs code, Save, then Deploy → New deployment.";
     else $("syncStatus").textContent="✗ The sheet replied with an error: "+txt.replace(/<[^>]+>/g," ").replace(/\s+/g," ").trim().slice(0,220);
@@ -231,7 +232,26 @@ async function syncNow(manual){ const url=S.settings.syncUrl; const pend=S.sessi
     catch{ $("syncStatus").textContent=`✗ Sync failed (no connection to Google). ${pend.length} session(s) waiting; will retry.`; }
   }
   syncing=false; }
+/* Pull everything from the sheet and merge: newest copy of each athlete/session wins. */
+async function pull(url,manual,sent){
+  try{
+    const r=await fetch(url+(url.includes("?")?"&":"?")+"t="+Date.now()); const txt=await r.text(); let j=null; try{ j=JSON.parse(txt); }catch{}
+    if(!j||!j.ok){ $("syncStatus").textContent=/doGet/i.test(txt)?"✓ Sent to sheet, but cloud download isn't set up: paste the new sync script and deploy a New version (see README).":"✓ Sent, but download failed: "+(j?.error||txt.replace(/<[^>]+>/g," ").trim().slice(0,160)); return; }
+    let addA=0,addS=0;
+    for(const ra of j.athletes){ const la=S.athletes.find(a=>a.id===ra.id);
+      if(!la){ S.athletes.push({...ra}); addA++; }
+      else if((ra.updatedAt||"")>(la.updatedAt||"")){ Object.assign(la,ra); addA++; } }
+    for(const rs of j.sessions){ const ls=S.sessions.find(s=>s.id===rs.id);
+      if(!rs.raw||!Object.keys(rs.raw).length) rs.raw=Object.fromEntries(Object.entries(rs.sites||{}).map(([k,v])=>[k,[v,null,null]]));
+      if(!ls){ S.sessions.push({...rs,synced:true}); addS++; }
+      else if(ls.synced&&(rs.saved||"")>(ls.saved||"")){ Object.assign(ls,rs,{synced:true}); addS++; } }
+    S.settings.lastSync=new Date().toISOString(); persist(); renderAth();
+    $("syncStatus").textContent=`✓ In sync with the cloud · sent ${sent} session(s), received ${addS} session(s) and ${addA} athlete update(s) · ${new Date().toLocaleString()}`;
+    if(manual) toast("Cloud sync complete");
+  }catch{ $("syncStatus").textContent="✓ Sent, but couldn't download from the sheet (no connection). Will retry."; }
+}
 window.addEventListener("online",()=>syncNow());
+document.addEventListener("visibilitychange",()=>{ if(!document.hidden) syncNow(); });
 
 /* ---------- backup ---------- */
 $("exp").addEventListener("click",()=>{ const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([JSON.stringify(S,null,1)],{type:"application/json"})); a.download=`jarvis-backup-${today()}.json`; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),2000); });

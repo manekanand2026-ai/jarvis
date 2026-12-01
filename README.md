@@ -26,14 +26,15 @@ The repository is public, but your **athlete data is not in it**. Data lives onl
 2. Tap **⋮ → Add to Home screen → Install**.
 3. Jarvis opens full-screen with its own icon. Open the **Camera** tab once while online so the pose model downloads. After that it works offline.
 
-## 3. Turn on Google Sheets sync
-1. Create a new Google Sheet, for example "Jarvis Data".
-2. **Extensions → Apps Script**. Delete the sample code, paste in `google-sheets-sync.gs` and click **Save**.
-3. **Deploy → New deployment → ⚙ Web app**. Set Execute as **Me** and Who has access **Anyone**, then click **Deploy** and approve the permissions.
-4. Copy the **Web app URL** into Jarvis → **Settings → Sync URL → Save URL**.
-5. The **Sessions** and **Athletes** tabs fill in automatically. Sessions saved offline sync when the phone is back online.
+## 3. Cloud sync with Google Sheets (phone + laptop share the same data)
+The Jarvis Data sheet is the cloud copy. Each device sends its new data there and downloads everything back, so every device shows the same athletes and sessions.
+1. Open the Jarvis Data sheet → **Extensions → Apps Script**. Replace all the code with `google-sheets-sync.gs` and **Save**.
+2. First time: **Deploy → New deployment → ⚙ Web app**, Execute as **Me**, Who has access **Anyone**, **Deploy**, approve permissions.
+   After a code change: **Deploy → Manage deployments → ✏️ → Version: New version → Deploy**. The /exec URL stays the same.
+3. On **each device**, paste the Web app URL (ends in `/exec`) into Jarvis → **Settings → Sync URL → Save URL**.
+4. Jarvis syncs when it opens, after each save, when you come back to it and when you tap **Sync now**.
 
-Treat the sync URL like a password and don't share it.
+The /exec URL works like a password: anyone who has it can read and add athlete data. Don't share it.
 
 ## 4. First use
 - **Athletes → Edit**: tick **Body-measurement consent signed**. Saving is blocked until you do.
