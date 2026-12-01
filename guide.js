@@ -114,6 +114,17 @@ const EXTRA=[
 {title:"Body mass",steps:["Minimal clothing, ideally the morning after voiding and before eating.","Calibrated scale on a hard, level floor.","Athlete stands still in the centre, looking ahead.","Record to the nearest 0.1 kg; note time and conditions so repeat tests match."]},
 {title:"General skinfold technique",steps:["Mark all sites on the right side before measuring.","Grasp the fold 1 cm from the mark, thumb and finger in line with the fold direction; caliper faces 1 cm from the fingers, at mid-fold depth.","Read 2 seconds after full caliper pressure.","Measure every site in order, then repeat the full set; take a 3rd set where two readings differ by more than 5%."]}];
 
+const CHECKS={
+ tri:{f:[["L","Acromiale → radiale length (cm)"],["m","Acromiale → your mark (cm)"]],c:v=>[v.L/2,v.m,"cm",0.5,1.0,"Mark should be at half the acromiale–radiale length."]},
+ bic:{f:[["L","Acromiale → radiale length (cm)"],["m","Acromiale → your mark (cm)"]],c:v=>[v.L/2,v.m,"cm",0.5,1.0,"Biceps uses the same midpoint level as triceps."]},
+ sub:{f:[["m","Inferior angle → your mark (cm)"]],c:v=>[2,v.m,"cm",0.3,0.6,"Site is 2 cm from the inferior angle, along the 45° line."]},
+ abd:{f:[["m","Navel centre → your mark (cm)"]],c:v=>[5,v.m,"cm",0.3,0.6,"Site is 5 cm horizontally from the centre of the navel."]},
+ thi:{f:[["L","Inguinal point → top of patella (cm)"],["m","Inguinal point → your mark (cm)"]],c:v=>[v.L/2,v.m,"cm",0.5,1.0,"Mark should be at half the inguinal–patella length."]},
+ calf:{f:[["G","Largest calf girth found (cm)"],["m","Girth at your mark (cm)"]],c:v=>[v.G,v.m,"cm",0.2,0.5,"Mark should sit at the level of maximum girth."]},
+ ili:{note:"Landmark-only site (no tape check). Palpate the crest, then use Camera → Check my mark to catch big errors."},
+ sup:{note:"Landmark-only site (no tape check). Re-check both lines cross at iliocristale level, then use Camera → Check my mark."}};
+const chkHtml=g=>{const c=CHECKS[g.k];if(!c)return"";if(c.note)return`<div class="chk"><h3 style="margin-top:0">Check your mark</h3><p class="note">${c.note}</p></div>`;
+ return`<div class="chk" data-chk="${g.k}"><h3 style="margin-top:0">Check your mark (tape)</h3><div class="row">${c.f.map(([id,l])=>`<label class="f">${l}<input data-f="${id}" inputmode="decimal"></label>`).join("")}</div><p class="chkres note">Enter the tape measurements.</p></div>`;};
 const esc=s=>String(s).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
 const li=a=>`<ul class="nut">${a.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`;
 const card=g=>`<div class="card" id="guide-${g.k}">
@@ -125,12 +136,20 @@ const card=g=>`<div class="card" id="guide-${g.k}">
   <h3>How to mark</h3><ol>${g.steps.map(s=>`<li>${esc(s)}</li>`).join("")}</ol>
   <h3>Fold</h3><p>${esc(g.fold)}</p>
   <h3>Common errors</h3>${li(g.errors)}
+  ${chkHtml(g)}
 </div>`;
 document.getElementById("guideList").innerHTML=
   `<div class="card"><h2>ISAK site guide</h2><p class="note">Right side of the body. Original diagrams for quick reference — always follow the current ISAK manual and your accreditation training.</p>
    <div class="row" style="gap:6px">${GUIDES.map(g=>`<button data-jump="${g.k}">${g.n}. ${g.title}</button>`).join("")}<button data-jump="extra">Stature, mass, technique</button></div></div>`
   +GUIDES.map(card).join("")
   +`<div id="guide-extra">${EXTRA.map(e=>`<div class="card"><h2>${esc(e.title)}</h2><ol>${e.steps.map(s=>`<li>${esc(s)}</li>`).join("")}</ol></div>`).join("")}</div>`;
+document.getElementById("guideList").addEventListener("input",e=>{const box=e.target.closest("[data-chk]");if(!box)return;
+  const c=CHECKS[box.dataset.chk],v={};box.querySelectorAll("input").forEach(i=>v[i.dataset.f]=parseFloat(i.value.replace(",",".")));
+  const out=box.querySelector(".chkres");if(Object.values(v).some(x=>!isFinite(x))){out.className="chkres note";out.textContent="Enter the tape measurements.";return;}
+  const [exp,got,u,ok,warn,why]=c.c(v),err=got-exp,a=Math.abs(err);
+  out.className="chkres verdict "+(a<=ok?"ok":a<=warn?"warn":"bad");
+  out.innerHTML="";const b=document.createElement("b");b.textContent=a<=ok?`✓ Correct — ${a.toFixed(1)} ${u} off`:a<=warn?`Close — ${err>0?"+":""}${err.toFixed(1)} ${u}`:`Re-mark — ${err>0?"+":""}${err.toFixed(1)} ${u}`;
+  out.append(b,document.createTextNode(` Expected ${exp.toFixed(1)} ${u}, measured ${got.toFixed(1)} ${u}. ${why} (Jarvis tolerance: ±${ok} ${u} OK, ±${warn} ${u} close.)`));});
 document.getElementById("guideList").addEventListener("click",e=>{const k=e.target.dataset?.jump;if(k)document.getElementById("guide-"+k)?.scrollIntoView({behavior:"smooth"});});
 window.jarvisOpenGuide=k=>{document.dispatchEvent(new CustomEvent("jarvis-show",{detail:"guide"}));setTimeout(()=>document.getElementById("guide-"+k)?.scrollIntoView(),60);};
 }
