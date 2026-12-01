@@ -236,6 +236,8 @@ function show(t){ document.querySelectorAll("main>section").forEach(s=>s.hidden=
   document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("on",b.dataset.tab===t)); if(t==="history") drawSpark(); window.scrollTo(0,0);
   document.dispatchEvent(new CustomEvent("jarvis-tab",{detail:t})); }
 document.querySelectorAll("nav button").forEach(b=>b.addEventListener("click",()=>show(b.dataset.tab)));
+document.addEventListener("jarvis-show",e=>show(e.detail));
+$("fullGuide").addEventListener("click",()=>window.jarvisOpenGuide?.(selSite));
 
 renderAth(); syncNow();
 if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
