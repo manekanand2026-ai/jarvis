@@ -34,7 +34,8 @@ const PHASES = ["GPP","SPP","Pre-comp","Peak"];
 const ALIAS = {tri:/^tricep/,sub:/^subscap/,bic:/^bicep/,ili:/^(iliac|crest)/,sup:/^supra/,abd:/^(abdom|abs|abdo)/,thi:/^(thigh|front)/,calf:/^(calf|calves|medial)/,mass:/^(mass|weight)/,ht:/^(height|tall)/};
 let cur = null, vals = {}, selSite = "tri";
 
-$("date").value = new Date().toISOString().slice(0,10);
+const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+$("date").value = today();
 $("sites").tBodies[0].innerHTML = SITES.map(([k,n,,,side]) => `<tr class="site"><td>${n}${side?' <span class="note">(back)</span>':""}</td>${[0,1,2].map(i=>`<td class="n"><input id="${k}${i}" data-k="${k}" inputmode="decimal" aria-label="${n} reading ${i+1}"></td>`).join("")}<td class="n"><b id="${k}u">—</b></td></tr>`).join("");
 document.querySelectorAll(".site input,#mass,#ht").forEach(i => i.addEventListener("input", calc));
 $("phase").addEventListener("change", calc); $("date").addEventListener("change", calc);
@@ -105,7 +106,8 @@ $("sites").addEventListener("focusin",e=>selectSite(e.target.dataset?.k));
 function renderAth(){ const sel=$("ath"), keep=cur?.id;
   S.athletes.sort((a,b)=>a.name.localeCompare(b.name));
   sel.innerHTML=S.athletes.length?S.athletes.map(a=>`<option value="${esc(a.id)}">${esc(a.name)}</option>`).join(""):'<option value="">No athletes</option>';
-  if(keep&&S.athletes.some(a=>a.id===keep)) sel.value=keep;
+  const pref=keep||S.settings.lastAth||(S.athletes.find(a=>a.consent)||{}).id;
+  if(pref&&S.athletes.some(a=>a.id===pref)) sel.value=pref;
   $("athList").tBodies[0].innerHTML=S.athletes.map(a=>`<tr><td><b>${esc(a.name)}</b><br><span class="note">${esc(a.event||"")}${a.junior?" · junior":""}</span></td><td>${a.consent?'<span class="tag good">Consent ✓</span>':'<span class="tag warn">No consent</span>'}</td><td class="n">${S.sessions.filter(s=>s.athleteId===a.id).length} sessions</td><td class="n"><button data-edit="${esc(a.id)}">Edit</button></td></tr>`).join("");
   pick(); }
 function pick(){ cur=S.athletes.find(a=>a.id===$("ath").value)||null;
@@ -113,7 +115,7 @@ function pick(){ cur=S.athletes.find(a=>a.id===$("ath").value)||null;
   $("save").disabled=!cur||!cur.consent;
   const ls=mine().filter(x=>x.height).pop(); if(ls&&!$("ht").value) $("ht").value=ls.height;
   renderHist(); calc(); }
-$("ath").addEventListener("change",()=>{ $("ht").value=""; pick(); });
+$("ath").addEventListener("change",()=>{ $("ht").value=""; lastKey=null; S.settings.lastAth=$("ath").value; persist(); pick(); });
 let editing=null;
 function openDlg(a){ editing=a; $("dlgT").textContent=a?"Edit athlete":"Add athlete";
   $("aName").value=a?.name||""; $("aEvent").value=a?.event||""; $("aJr").checked=!!a?.junior; $("aCons").checked=!!a?.consent; $("aExp").value=a?.exp||0.14;
@@ -157,18 +159,46 @@ $("csv").addEventListener("click",async()=>{ const rows=[["athlete","date","phas
   try{ await navigator.clipboard.writeText(rows.map(r=>r.join(",")).join("\n")); toast("CSV copied"); }catch{ toast("Copy blocked"); } });
 
 /* ---------- voice (Web Speech API) ---------- */
-function parseSpeech(t){ t=t.toLowerCase().replace(/(\d+)\s*(point|dot)\s*(\d+)/g,"$1.$3").replace(/,/g," ");
-  let key=null; const got={};
-  for(const w of t.split(/\s+/)){ const k=Object.keys(ALIAS).find(k=>ALIAS[k].test(w)); if(k){ key=k; got[k]=got[k]||[]; continue; }
-    const n=num(w); if(n!=null&&key&&got[key].length<3) got[key].push(n); }
-  for(const [k,v] of Object.entries(got)){ if(!v.length) continue; if(k==="mass"||k==="ht"){ $(k).value=v[0]; continue; } v.forEach((n,i)=>$(k+i).value=n); selSite=k; }
+/* Speech → readings. Tolerant of how Android dictation spells site names and numbers. */
+const PHRASES=[["tri",/\b(tri ?ceps?|try ?ceps?|tricep)\b/g],["sub",/\b(sub ?scap\w*|sub ?scapula\w*)\b/g],["bic",/\b(bi ?ceps?|bicep)\b/g],
+ ["ili",/\b(il+i?[ae]c( crest)?|il+eac( crest)?|crest)\b/g],["sup",/\b(supra ?spin\w*|super ?spin\w*|supra)\b/g],["abd",/\b(abdom\w*|abdo|abs)\b/g],
+ ["thi",/\b((front )?thigh|thai)\b/g],["calf",/\b((medial )?(calf|calves|cough))\b/g],["mass",/\b(body ?mass|mass|weight)\b/g],["ht",/\b(height|tall)\b/g]];
+const WORDN={zero:0,oh:0,one:1,two:2,to:2,too:2,three:3,four:4,for:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12,thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19,twenty:20,thirty:30,forty:40,fifty:50,sixty:60,seventy:70,eighty:80,ninety:90,hundred:100};
+let lastKey=null;
+function wordsToNums(t){ // "eight point two" -> "8.2", "sixty nine point five" -> "69.5", "one seventy eight" -> "178"
+  return t.replace(/\b((?:zero|oh|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)(?:[\s-]+(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred))*)\b/g,m=>{
+    const out=[]; let curr=null;
+    for(const w of m.split(/[\s-]+/)){ const v=WORDN[w];
+      if(curr===null){ curr=v===100?100:v; continue; }
+      if(v===100) curr=(curr||1)*100;
+      else if(curr>0&&curr<10&&v>=10) curr=curr*100+v;                 // "one seventy" -> 170
+      else if(curr>=20&&curr%10===0&&v<10&&curr%100!==0) curr+=v;     // "sixty nine" -> 69
+      else if(curr>=100&&curr%100===0) curr+=v;                       // "one hundred seventy" -> 170
+      else if(curr>=100&&curr%10===0&&v<10) curr+=v;                  // "170 eight" -> 178
+      else { out.push(curr); curr=v; } }                              // "eight eight" -> two readings
+    if(curr!==null) out.push(curr); return out.join(" "); }); }
+function parseSpeech(t){
+  t=" "+wordsToNums(t.toLowerCase())+" ";
+  t=t.replace(/(\d+)\s*(point|dot|\.)\s*(\d+)/g,"$1.$3").replace(/,/g," ");
+  for(const [k,re] of PHRASES) t=t.replace(re,` §${k} `);
+  const got={}; let key=lastKey;
+  for(const w of t.split(/\s+/)){ if(w.startsWith("§")){ key=w.slice(1); got[key]=got[key]||[]; continue; }
+    const n=num(w); if(n!=null&&key){ (got[key]=got[key]||[]).push(n); } }
+  for(const [k,v] of Object.entries(got)){ if(!v.length) continue;
+    if(k==="mass"||k==="ht"){ $(k).value=v[v.length-1]; continue; }
+    let slot=[0,1,2].findIndex(i=>$(k+i).value==="");      // fill the next empty reading for this site
+    if(slot<0) slot=0;
+    v.slice(0,3).forEach(n=>{ if(slot<3) $(k+slot++).value=n; }); selSite=k; }
+  if(key&&key!=="mass"&&key!=="ht") lastKey=key;
   calc(); }
+window.jarvisParse=parseSpeech; // handy for testing in the console
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 if(SR){ const rec=new SR(); rec.lang="en-AU"; rec.continuous=true; rec.interimResults=true; let listening=false;
   $("mic").hidden=false;
   rec.onresult=e=>{ for(let i=e.resultIndex;i<e.results.length;i++){ const r=e.results[i]; if(r.isFinal){ $("heard").textContent="Logged: "+r[0].transcript; parseSpeech(r[0].transcript); } else $("heard").textContent="Hearing: "+r[0].transcript; } };
   rec.onend=()=>{ if(listening) try{ rec.start(); }catch{} else $("mic").classList.remove("on"); };
-  rec.onerror=e=>{ if(e.error==="not-allowed"){ listening=false; $("micnote").textContent="Microphone blocked — allow it in browser settings, or type."; } };
+  rec.onerror=e=>{ const m={"not-allowed":"Microphone blocked — allow it for Chrome in Android settings, or type.","service-not-allowed":"Microphone blocked — allow it for Chrome in Android settings, or type.","network":"Voice needs internet (Google speech service). Type readings while offline.","audio-capture":"No microphone found."}[e.error];
+    if(m){ listening=false; $("mic").classList.remove("on"); $("micnote").textContent=m; } };
   $("mic").addEventListener("click",()=>{ listening=!listening; $("mic").classList.toggle("on",listening); if(listening) try{ rec.start(); }catch{} else rec.stop(); }); }
 $("speak").addEventListener("click",()=>{ if(!("speechSynthesis" in window)) return toast("Speech not supported");
   const r=calc(); const t=`${cur?.name||"Athlete"}. Sum of seven, ${r.s7!=null?r.s7.toFixed(1)+" millimetres":"not complete"}. ${r.L?"Lean mass index "+r.L.toFixed(2)+". ":""}${r.bmi?"B M I "+r.bmi.toFixed(1)+". ":""}${$("bandline").textContent}. ${$("d7").textContent!=="—"?"Change since last session "+$("d7").textContent+" millimetres.":""}`;
@@ -194,7 +224,7 @@ async function syncNow(manual){ const url=S.settings.syncUrl; const pend=S.sessi
 window.addEventListener("online",()=>syncNow());
 
 /* ---------- backup ---------- */
-$("exp").addEventListener("click",()=>{ const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([JSON.stringify(S,null,1)],{type:"application/json"})); a.download=`jarvis-backup-${new Date().toISOString().slice(0,10)}.json`; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),2000); });
+$("exp").addEventListener("click",()=>{ const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([JSON.stringify(S,null,1)],{type:"application/json"})); a.download=`jarvis-backup-${today()}.json`; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),2000); });
 $("imp").addEventListener("change",async e=>{ const f=e.target.files[0]; if(!f) return;
   try{ const d=JSON.parse(await f.text()); if(!Array.isArray(d.athletes)||!Array.isArray(d.sessions)) throw 0;
     const ids=new Set(S.sessions.map(s=>s.id)); d.sessions.forEach(s=>{ if(!ids.has(s.id)) S.sessions.push(s); });
