@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#060b16">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon-192.png">
+<title>Jarvis · Biomech Lab</title>
+<style>
+:root{color-scheme:dark;--bg:#060b16;--panel:#0c1526;--line:#1c2a44;--ink:#e6f1ff;--mute:#8aa0bf;--cy:#3fdcff;--cyd:#0b2a3a;--co:#ff7a5c;--ok:#4be39a;--am:#ffc46b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding-bottom:calc(72px + env(safe-area-inset-bottom))}
+header{position:sticky;top:0;z-index:5;background:#060b16ee;backdrop-filter:blur(8px);border-bottom:1px solid var(--line);padding:calc(10px + env(safe-area-inset-top)) 14px 10px;display:flex;gap:10px;align-items:center}
+.orb{width:34px;height:34px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#bff4ff,var(--cy) 40%,#06425a 75%);box-shadow:0 0 18px #3fdcff88;flex:none}
+header h1{font-size:19px;margin:0}header .sub{font-size:12px;color:var(--mute)}
+header select{margin-left:auto;max-width:44%}
+header a{color:var(--cy);font-size:13px;text-decoration:none;white-space:nowrap}
+main{padding:14px;max-width:1100px;margin:0 auto}
+nav{position:fixed;bottom:0;left:0;right:0;display:grid;grid-template-columns:repeat(6,1fr);background:#0a1222;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);z-index:6}
+nav button{background:none;border:0;color:var(--mute);font-size:11px;padding:8px 2px;min-height:58px;display:flex;flex-direction:column;align-items:center;gap:2px;border-radius:0}
+nav button b{font-size:20px;line-height:1}nav button.on{color:var(--cy)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:14px}
+.card h2{font-size:16px;margin:0 0 10px;color:var(--cy)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}
+label.f{display:flex;flex-direction:column;font-size:12px;color:var(--mute);gap:4px;flex:1 1 130px}
+input,select,button,textarea{font:inherit;font-size:16px;color:var(--ink)}
+input,select,textarea{background:#08101e;border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:44px;width:100%}
+input[type=checkbox]{width:auto;min-height:0}input[type=range]{padding:0;border:0;background:none}
+button{min-height:44px;border-radius:10px;border:1px solid var(--line);background:#101c31;padding:8px 14px;cursor:pointer}
+button.pri{background:var(--cy);border-color:var(--cy);color:#04121c;font-weight:700}
+button:disabled{opacity:.45;cursor:not-allowed}
+:focus-visible{outline:2px solid var(--cy);outline-offset:2px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:7px 5px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{color:var(--mute);font-weight:600;font-size:12px}
+.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tag{display:inline-block;padding:2px 9px;border-radius:99px;font-size:12px;background:var(--cyd);color:var(--cy);white-space:nowrap}
+.tag.ok{background:#0e2e20;color:var(--ok)}.tag.warn{background:#3a2a10;color:var(--am)}.tag.bad{background:#3a1510;color:var(--co)}
+.note{font-size:13px;color:var(--mute)}
+.warnbox{border:1px solid var(--am);background:#2a200c;color:#ffe2ad;border-radius:12px;padding:10px 12px;font-size:14px;margin-bottom:10px}
+.guide{padding:12px;border-radius:12px;background:var(--cyd);font-size:14px;margin-top:10px}.guide b{color:var(--cy)}
+.stage{position:relative;background:#000;border-radius:12px;overflow:hidden;border:1px solid var(--line)}
+.stage video{display:block;width:100%;max-height:70vh;object-fit:contain}
+.stage canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.bar{height:8px;background:#08101e;border-radius:99px;overflow:hidden;border:1px solid var(--line)}.bar i{display:block;height:100%;width:0;background:var(--cy)}
+.ctrls{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.ctrls button{min-width:48px}
+.kv{display:grid;grid-template-columns:auto 1fr 1fr;gap:4px 12px;font-size:14px}.kv b{text-align:right;font-variant-numeric:tabular-nums}
+.cue{border-left:4px solid var(--cy);padding:8px 12px;margin:8px 0;background:#08101e;border-radius:0 10px 10px 0}
+.cue.warn{border-color:var(--am)}.cue.bad{border-color:var(--co)}.cue.ok{border-color:var(--ok)}
+.cue ul{margin:6px 0 0;padding-left:18px;color:var(--mute);font-size:14px}
+canvas.chart{width:100%;height:220px;background:#08101e;border:1px solid var(--line);border-radius:12px;display:block;margin-top:8px}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 10px}
+.big{font-size:40px;line-height:1;color:var(--cy);font-weight:700}
+.toast{position:fixed;left:50%;bottom:calc(80px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#132238;border:1px solid var(--cy);padding:10px 16px;border-radius:12px;z-index:9;font-size:14px}
+.scroll{overflow-x:auto}
+@media(min-width:860px){.cols{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:14px}.cols>.card{margin-bottom:14px}}
+@media print{nav,header select,header a,.noprint{display:none!important}body{background:#fff;color:#000;padding:0}.card{border-color:#ccc;background:#fff}main>section{display:none}#tab-report{display:block!important}.tag{border:1px solid #999}}
+</style>
+</head>
+<body>
+<header>
+  <div class="orb" aria-hidden="true"></div>
+  <div><h1>Biomech Lab</h1><div class="sub">Jarvis · video biomechanics · v1.0</div></div>
+  <select id="ath" aria-label="Athlete"></select>
+  <a href="index.html">← Jarvis</a>
+</header>
+
+<main>
+<!-- CAPTURE -->
+<section id="tab-capture">
+  <div class="cols">
+    <div>
+      <div class="card">
+        <h2>1 · What are we analysing?</h2>
+        <div class="row">
+          <label class="f" style="flex-basis:100%">Movement
+            <select id="mode">
+              <option value="sprint_accel">Sprint — acceleration (first 0–20 m)</option>
+              <option value="sprint_maxv">Sprint — maximum velocity (flying)</option>
+              <option value="distance">Running — 400 m to distance (economy)</option>
+              <option value="jump">Jump — countermovement / squat jump</option>
+              <option value="dropjump">Jump — drop jump (reactive strength)</option>
+              <option value="lift">Lift — squat / any rep (velocity from video)</option>
+              <option value="throw">Throw / strike / swing (kinematic sequence)</option>
+              <option value="kick">Kick (kinematic sequence)</option>
+              <option value="any">Any sport — joint angle explorer</option>
+            </select></label>
+          <label class="f">Camera view<select id="view"><option value="side">Side-on</option><option value="front">Front</option><option value="back">Back</option></select></label>
+          <label class="f">Camera<select id="camera"><option value="fixed">Fixed on tripod</option><option value="pan">Panning / following</option></select></label>
+          <label class="f" id="wAction" hidden>Action side<select id="action"><option value="R">Right</option><option value="L">Left</option></select></label>
+          <label class="f" id="wTrack" hidden>Track<select id="liftTrack"><option value="hip">Hip (squat, jump squat)</option><option value="bar">Hands / bar (clean, press, row)</option></select></label>
+          <label class="f" id="wSpeed" hidden>Known speed (m/s, from timing gates)<input id="speed" inputmode="decimal" placeholder="e.g. 9.4"></label>
+        </div>
+        <div class="guide" id="filmGuide"></div>
+      </div>
+      <div class="card">
+        <h2>2 · Video</h2>
+        <div class="row">
+          <label class="f" style="flex:1 1 100%">Frame rate
+            <select id="fpsPreset">
+              <option value="240/30">Slow-motion 240 fps (file plays at 30) — most Android phones</option>
+              <option value="120/30">Slow-motion 120 fps (file plays at 30)</option>
+              <option value="240/240">Slow-motion 240 fps (file keeps real timing — iPhone export)</option>
+              <option value="60/60" selected>Normal video 60 fps</option>
+              <option value="30/30">Normal video 30 fps</option>
+              <option value="custom">Custom…</option>
+            </select></label>
+          <label class="f" id="wRec" hidden>Recorded at (real fps)<input id="rec" inputmode="numeric" value="60"></label>
+          <label class="f" id="wPlay" hidden>File plays at (fps)<input id="play" inputmode="numeric" value="60"></label>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <label class="f" style="flex:0 0 auto"><span>&nbsp;</span><button type="button" id="recBtn">● Record video</button></label>
+          <label class="f" style="flex:0 0 auto"><span>&nbsp;</span><button type="button" id="pickBtn">Choose video</button></label>
+          <input type="file" id="fileRec" accept="video/*" capture="environment" hidden>
+          <input type="file" id="filePick" accept="video/*" hidden>
+        </div>
+        <p class="note" id="vidInfo">No video loaded.</p>
+        <div class="stage" id="prevStage" hidden><video id="prev" controls playsinline muted></video></div>
+        <div class="row" style="margin-top:8px" id="trimRow" hidden>
+          <button type="button" id="setStart">Start here</button><button type="button" id="setEnd">End here</button>
+          <span class="note" id="trimInfo"></span>
+        </div>
+      </div>
+    </div>
+    <div>
+      <div class="card">
+        <h2>3 · Athlete & settings</h2>
+        <div class="row">
+          <label class="f">Height (cm)<input id="height" inputmode="decimal" value="175"></label>
+          <label class="f">Mass (kg)<input id="mass" inputmode="decimal" value="70"></label>
+          <label class="f">Body model<select id="sex"><option value="male">Male</option><option value="female">Female</option></select></label>
+        </div>
+        <p class="note">Height sets the scale (leg length ≈ 0.49 × height); mass is used for force, stiffness and power.</p>
+        <div class="row">
+          <label class="f">Pose model<select id="model"><option value="lite">Lite — fastest</option><option value="full" selected>Full — balanced</option><option value="heavy">Heavy — most accurate, slow</option></select></label>
+          <label class="f">Max frames<input id="maxF" inputmode="numeric" value="600"></label>
+          <label class="f">Smoothing (Hz, 0 = auto)<input id="cutoff" inputmode="decimal" value="0"></label>
+        </div>
+        <p style="margin:12px 0 4px"><label><input type="checkbox" id="consent"> Video / AI-analysis consent is signed for this athlete</label></p>
+        <p class="note" id="consentNote">Required before analysing an athlete's video. "Me / demo" doesn't need it.</p>
+        <div class="row" style="margin-top:8px"><button class="pri" id="goBtn" disabled>Analyse video</button><button id="stopBtn" hidden>Stop</button></div>
+        <div style="margin-top:10px" id="progWrap" hidden><div class="bar"><i id="prog"></i></div><p class="note" id="progTxt"></p></div>
+      </div>
+      <div class="card note">Everything runs on this device — the video never leaves the phone. Results are 2D estimates from one camera (typically a few degrees and 1–2 frames of error). Use them to compare the same athlete over time with the same filming set-up, and confirm big decisions with lab testing.</div>
+    </div>
+  </div>
+</section>
+
+<!-- VIEWER -->
+<section id="tab-viewer" hidden>
+  <div class="cols">
+    <div class="card">
+      <div class="stage"><video id="vid" playsinline muted></video><canvas id="ov"></canvas></div>
+      <input type="range" id="scrub" min="0" max="0" value="0" style="width:100%;margin-top:8px" aria-label="Frame">
+      <div class="ctrls">
+        <button id="bBack10">−10</button><button id="bBack">◀</button><button id="bPlay">▶ Play</button><button id="bFwd">▶</button><button id="bFwd10">+10</button>
+        <button id="bShot">Save frame</button>
+      </div>
+      <div class="ctrls note">
+        <label><input type="checkbox" id="oAngles" checked> Angles</label>
+        <label><input type="checkbox" id="oCom" checked> Centre of mass</label>
+        <label><input type="checkbox" id="oTrail" checked> Trail</label>
+        <label><input type="checkbox" id="oFar" checked> Far side</label>
+      </div>
+    </div>
+    <div>
+      <div class="card"><h2 id="frameHd">Frame</h2><div class="kv" id="readout"></div></div>
+      <div class="card">
+        <h2>Contacts & events</h2>
+        <p class="note">Auto-detected. If one is wrong, step to the exact frame and mark it yourself, then recalculate.</p>
+        <div class="ctrls">
+          <button data-ev="L-td">L touchdown</button><button data-ev="L-to">L toe-off</button>
+          <button data-ev="R-td">R touchdown</button><button data-ev="R-to">R toe-off</button>
+        </div>
+        <div class="scroll"><table id="evTbl"><thead><tr><th>Side</th><th class="n">Touchdown</th><th class="n">Toe-off</th><th class="n">Contact</th><th></th></tr></thead><tbody></tbody></table></div>
+        <div class="ctrls"><button class="pri" id="reCalc">Recalculate with these</button><button id="evReset">Back to auto</button></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- REPORT -->
+<section id="tab-report" hidden>
+  <div class="card" id="repHead"><p class="note">Analyse a video first.</p></div>
+  <div id="repWarn"></div>
+  <div class="cols">
+    <div class="card"><h2>Measurements</h2><div class="scroll"><table id="mTbl"><thead><tr><th>Measure</th><th class="n">Value</th><th class="n">L</th><th class="n">R</th><th class="n">L/R diff</th><th class="n">Reference</th><th></th></tr></thead><tbody></tbody></table></div></div>
+    <div class="card"><h2>Coach's read</h2><div id="cues"></div></div>
+  </div>
+  <div class="card"><h2>Curves</h2>
+    <div class="row noprint"><label class="f">Show<select id="chartSel"></select></label></div>
+    <canvas class="chart" id="chart"></canvas><p class="note" id="chartNote"></p>
+  </div>
+  <div class="card" id="stepCard" hidden><h2>Step by step</h2><div class="scroll"><table id="stepTbl"></table></div></div>
+  <div class="card noprint"><div class="row">
+    <button class="pri" id="saveBtn">Save to history</button><button id="csvBtn">Export CSV</button><button id="jsonBtn">Export full data</button><button id="copyBtn">Copy summary</button><button onclick="print()">Print / PDF</button>
+    <button id="loadJson">Open saved data file</button><input type="file" id="jsonIn" accept=".json,application/json" hidden>
+  </div></div>
+</section>
+
+<!-- REVERSE ENGINEER -->
+<section id="tab-reverse" hidden>
+  <div class="card">
+    <h2>Reverse-engineer the target</h2>
+    <p class="note">Start from the result you want, then work backwards through the physics to what the body must produce — and what to train. Values fill from the last analysis; you can edit them.</p>
+    <div class="row"><label class="f">Model<select id="revMode"><option value="sprint">Sprint speed</option><option value="jump">Jump height</option><option value="pace">Race pace (cadence / step length)</option></select></label></div>
+  </div>
+  <div class="card" id="revSprint">
+    <h2>Now</h2>
+    <div class="row">
+      <label class="f">Speed (m/s)<input id="rv_v" inputmode="decimal"></label><label class="f">Step length (m)<input id="rv_sl" inputmode="decimal"></label>
+      <label class="f">Step freq (Hz)<input id="rv_sf" inputmode="decimal"></label><label class="f">Contact (s)<input id="rv_tc" inputmode="decimal"></label>
+      <label class="f">Flight (s)<input id="rv_tf" inputmode="decimal"></label>
+    </div>
+    <h2 style="margin-top:14px">Target</h2>
+    <div class="row">
+      <label class="f">Target top speed (m/s)<input id="rv_target" inputmode="decimal"></label>
+      <label class="f">…or flying 10 m time (s)<input id="rv_fly" inputmode="decimal" placeholder="e.g. 1.00"></label>
+      <label class="f">…or flying 30 m time (s)<input id="rv_fly30" inputmode="decimal"></label>
+    </div>
+    <div id="rvOut" style="margin-top:12px"></div>
+  </div>
+  <div class="card" id="revJump" hidden>
+    <div class="row">
+      <label class="f">Jump height now (cm)<input id="rj_h" inputmode="decimal"></label><label class="f">Propulsive time now (s)<input id="rj_tp" inputmode="decimal"></label>
+      <label class="f">Target height (cm)<input id="rj_t" inputmode="decimal"></label>
+    </div>
+    <div id="rjOut" style="margin-top:12px"></div>
+  </div>
+  <div class="card" id="revPace" hidden>
+    <div class="row">
+      <label class="f">Distance (m)<input id="rp_d" inputmode="numeric" value="800"></label><label class="f">Target time (m:ss.xx or s)<input id="rp_t" placeholder="1:49.00"></label>
+      <label class="f">Cadence now (spm)<input id="rp_cad" inputmode="decimal"></label><label class="f">Step length now (m)<input id="rp_sl" inputmode="decimal"></label>
+    </div>
+    <div id="rpOut" style="margin-top:12px"></div>
+  </div>
+</section>
+
+<!-- HISTORY -->
+<section id="tab-history" hidden>
+  <div class="card"><h2>Saved analyses</h2>
+    <div class="scroll"><table id="hTbl"><thead><tr><th></th><th>Date</th><th>Movement</th><th>Key numbers</th><th></th></tr></thead><tbody></tbody></table></div>
+    <div class="ctrls"><button id="cmpBtn">Compare ticked (2)</button><button id="expAll">Export all</button></div>
+  </div>
+  <div class="card" id="cmpCard" hidden><h2>Comparison</h2><div class="scroll"><table id="cmpTbl"></table></div></div>
+  <div class="card"><h2>Trend</h2><div class="row"><label class="f">Movement<select id="trMode"></select></label><label class="f">Measure<select id="trMetric"></select></label></div><canvas class="chart" id="trChart"></canvas></div>
+</section>
+
+<!-- BANDS -->
+<section id="tab-bands" hidden>
+  <div class="card"><h2>Reference bands</h2>
+    <p class="note">Starting defaults drawn from sprint and running research trends. They are not norms for every athlete — set them from each athlete's own best data and your judgement. Juniors: use trends, not adult bands.</p>
+    <div class="row"><label class="f">Movement<select id="bMode"></select></label></div>
+    <div class="scroll"><table id="bTbl"><thead><tr><th>Measure</th><th class="n">Low</th><th class="n">High</th><th>Better</th><th>Note</th></tr></thead><tbody></tbody></table></div>
+    <div class="ctrls"><button class="pri" id="bSave">Save bands</button><button id="bReset">Reset this movement</button></div>
+  </div>
+  <div class="card note"><b>Method notes.</b> Landmarks: MediaPipe Pose (on-device). Smoothing: 4th-order zero-lag Butterworth. Centre of mass: 14-segment model (de Leva 1996). Contacts: foot height + foot speed, refined to the frame the foot settles / the toe lifts. Jump height: flight time (h = g·t²/8). Stiffness and peak force: spring-mass model (Morin et al. 2005). Mean stance force: impulse balance over a step (mean vertical force over a step = body weight). Power: Sayers et al. (1999). Sequence: 3D world landmarks.</div>
+</section>
+</main>
+
+<nav>
+  <button data-tab="capture" class="on"><b>◉</b>Capture</button>
+  <button data-tab="viewer"><b>▶</b>Viewer</button>
+  <button data-tab="report"><b>▤</b>Report</button>
+  <button data-tab="reverse"><b>⟲</b>Reverse</button>
+  <button data-tab="history"><b>↗</b>History</button>
+  <button data-tab="bands"><b>⚙</b>Bands</button>
+</nav>
+
+<script src="biomech-core.js"></script>
+<script type="module" src="biomech.js"></script>
+</body>
+</html>

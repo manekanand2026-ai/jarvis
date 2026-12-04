@@ -1,0 +1,360 @@
+/* Jarvis Biomech Lab — UI. Video → MediaPipe Pose (frame by frame, on device) → BIO.analyse → viewer, report, reverse-engineering, history. */
+const BIO = window.BIO;
+const MP_VER = "0.10.34", MP_URL = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VER}`;
+const MODELS = { lite: "pose_landmarker_lite", full: "pose_landmarker_full", heavy: "pose_landmarker_heavy" };
+const modelUrl = k => `https://storage.googleapis.com/mediapipe-models/pose_landmarker/${MODELS[k]}/float16/1/${MODELS[k]}.task`;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const num = v => { const x = parseFloat(String(v).replace(",", ".")); return isFinite(x) ? x : NaN; };
+const fmt = (v, dp = 2) => (typeof v === "number" && isFinite(v)) ? v.toFixed(dp) : "–";
+const toast = m => { document.querySelectorAll(".toast").forEach(x => x.remove()); const t = document.createElement("div"); t.className = "toast"; t.textContent = m; document.body.append(t); setTimeout(() => t.remove(), 2600); };
+const MODE_NAME = { sprint_accel: "Sprint acceleration", sprint_maxv: "Sprint max velocity", distance: "Running economy", jump: "Countermovement jump", dropjump: "Drop jump", lift: "Lift (VBT)", throw: "Throw / strike", kick: "Kick", any: "Joint angles" };
+
+/* ---------- storage: shares athletes with the Jarvis app (jarvis.v1), keeps its own data ---------- */
+const BKEY = "jarvis.bio.v1";
+let B; try { B = JSON.parse(localStorage.getItem(BKEY)) } catch { B = null }
+if (!B) B = { profiles: {}, sessions: [], refs: {}, last: {} };
+const persist = () => { try { localStorage.setItem(BKEY, JSON.stringify(B)) } catch { toast("Storage full — export and delete old analyses") } };
+function athletes() { let S; try { S = JSON.parse(localStorage.getItem("jarvis.v1")) } catch { } return [{ id: "me", name: "Me / demo" }, ...((S && S.athletes) || [])]; }
+function fillAth() { const list = athletes(), sel = $("ath"), keep = sel.value || B.last.ath;
+  sel.innerHTML = list.map(a => `<option value="${esc(a.id)}">${esc(a.name)}${a.junior ? " (junior)" : ""}</option>`).join("");
+  if (keep && list.some(a => a.id === keep)) sel.value = keep; loadProfile(); }
+const curAth = () => athletes().find(a => a.id === $("ath").value) || { id: "me", name: "Me / demo" };
+function loadProfile() { const p = B.profiles[$("ath").value] || {};
+  if (p.height) $("height").value = p.height; if (p.mass) $("mass").value = p.mass; if (p.sex) $("sex").value = p.sex;
+  $("consent").checked = !!p.videoConsent; B.last.ath = $("ath").value; persist(); gate(); renderHistory(); }
+function saveProfile() { const id = $("ath").value; B.profiles[id] = Object.assign(B.profiles[id] || {}, { height: num($("height").value), mass: num($("mass").value), sex: $("sex").value, videoConsent: $("consent").checked }); persist(); }
+$("ath").addEventListener("change", loadProfile);
+["height", "mass", "sex", "consent"].forEach(k => $(k).addEventListener("change", () => { saveProfile(); gate(); }));
+
+/* ---------- tabs ---------- */
+function show(t) { document.querySelectorAll("main>section").forEach(s => s.hidden = s.id !== "tab-" + t);
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === t)); window.scrollTo(0, 0);
+  if (t === "viewer") { sizeOv(); draw(); } if (t === "report") drawChart(); if (t === "history") renderTrend(); if (t === "bands") renderBands(); }
+document.querySelectorAll("nav button").forEach(b => b.addEventListener("click", () => show(b.dataset.tab)));
+
+/* ---------- filming guide ---------- */
+const GUIDE = {
+  sprint_accel: "<b>Filming:</b> camera side-on at hip height, 90° to the lane, 6–10 m away so the first 3–5 steps fit in frame. Tripod, slow-motion 240 fps, bright light, tight clothing. Start in frame (blocks or 3-point).",
+  sprint_maxv: "<b>Filming:</b> side-on at hip height, 90° to the lane at the 30–40 m mark of a 20 m fly (or 50–60 m of a 60 m). Tripod 10–15 m away so 2–3 full steps cross the frame. 240 fps. If you must pan, enter the timing-gate speed.",
+  distance: "<b>Filming:</b> side-on at hip height, 90° to the line of running, at race pace. Tripod, 120–240 fps, 3–4 steps in frame. Treadmill works too (side-on, fixed).",
+  jump: "<b>Filming:</b> side-on (or front to check knees), whole body + floor in frame, 3–5 m away, at hip height. Stand still 1 s before jumping. 120–240 fps; mass entered for power.",
+  dropjump: "<b>Filming:</b> side-on, box and landing area in frame, camera at hip height. 240 fps. Step off (don't jump off) the box.",
+  lift: "<b>Filming:</b> side-on at hip height, whole body and bar in frame, 3–4 m away. 60 fps is fine. Hip tracking ≈ squat velocity; hands ≈ bar velocity for cleans/presses. Not a replacement for a linear encoder.",
+  throw: "<b>Filming:</b> 45° front-side view works best for 3D rotation, whole body in frame, 240 fps. Pick the throwing/striking side.",
+  kick: "<b>Filming:</b> 45° front-side view, whole body and ball in frame, 240 fps. Pick the kicking leg.",
+  any: "<b>Filming:</b> keep the whole body in frame and the camera still. Side-on for sagittal angles (hip/knee/ankle), front for alignment."
+};
+function modeUI() { const m = $("mode").value;
+  $("filmGuide").innerHTML = GUIDE[m];
+  $("wAction").hidden = !/throw|kick/.test(m); $("wTrack").hidden = m !== "lift";
+  $("wSpeed").hidden = !(/sprint|distance/.test(m) && $("camera").value === "pan");
+  if (/sprint|distance|lift|dropjump/.test(m)) $("view").value = "side"; if (/throw|kick/.test(m)) $("view").value = "front"; }
+$("mode").addEventListener("change", modeUI); $("camera").addEventListener("change", modeUI);
+$("fpsPreset").addEventListener("change", () => { const v = $("fpsPreset").value, c = v === "custom"; $("wRec").hidden = $("wPlay").hidden = !c; if (!c) { const [r, p] = v.split("/"); $("rec").value = r; $("play").value = p; } });
+
+/* ---------- video load ---------- */
+const prev = $("prev"); let file = null, url = null, trim = [0, 0];
+$("recBtn").onclick = () => $("fileRec").click(); $("pickBtn").onclick = () => $("filePick").click();
+for (const id of ["fileRec", "filePick"]) $(id).addEventListener("change", e => { const f = e.target.files[0]; if (f) loadVideo(f); e.target.value = ""; });
+function loadVideo(f) { file = f; if (url) URL.revokeObjectURL(url); url = URL.createObjectURL(f); prev.src = url; $("vid").src = url;
+  $("prevStage").hidden = false; $("trimRow").hidden = false;
+  prev.onloadedmetadata = () => { trim = [0, prev.duration]; $("vidInfo").textContent = `${f.name || "Video"} · ${prev.videoWidth}×${prev.videoHeight} · ${prev.duration.toFixed(2)} s of file time`; trimTxt(); gate(); }; }
+function trimTxt() { const p = num($("play").value) || 30, r = num($("rec").value) || p; $("trimInfo").textContent = `Analyse ${trim[0].toFixed(2)}–${trim[1].toFixed(2)} s (≈${Math.round((trim[1] - trim[0]) * p)} frames, ${((trim[1] - trim[0]) * p / r).toFixed(2)} s real time)`; }
+$("setStart").onclick = () => { trim[0] = Math.min(prev.currentTime, trim[1] - .05); trimTxt(); };
+$("setEnd").onclick = () => { trim[1] = Math.max(prev.currentTime, trim[0] + .05); trimTxt(); };
+function gate() { const need = $("ath").value !== "me" && !$("consent").checked;
+  $("consentNote").className = need ? "note" : "note"; $("consentNote").style.color = need ? "var(--co)" : "";
+  $("goBtn").disabled = !file || need; }
+
+/* ---------- pose model ---------- */
+let landmarker = null, landmarkerKey = "", tsBase = 0;
+async function load(key) {
+  if (landmarker && landmarkerKey === key) return landmarker;
+  if (landmarker) { try { landmarker.close() } catch { } landmarker = null; }
+  $("progTxt").textContent = "Loading pose model (first time needs internet)…";
+  const { FilesetResolver, PoseLandmarker } = await import(`${MP_URL}/vision_bundle.mjs`);
+  const fileset = await FilesetResolver.forVisionTasks(`${MP_URL}/wasm`);
+  const opts = d => ({ baseOptions: { modelAssetPath: modelUrl(key), delegate: d }, runningMode: "VIDEO", numPoses: 1, minPoseDetectionConfidence: .4, minTrackingConfidence: .4 });
+  try { landmarker = await PoseLandmarker.createFromOptions(fileset, opts("GPU")); } catch { landmarker = await PoseLandmarker.createFromOptions(fileset, opts("CPU")); }
+  landmarkerKey = key; return landmarker;
+}
+const seek = (v, t) => new Promise(res => { let done = false; const fin = () => { if (!done) { done = true; v.removeEventListener("seeked", fin); res(); } };
+  v.addEventListener("seeked", fin); v.currentTime = t; setTimeout(fin, 2000); });
+
+/* ---------- analysis run ---------- */
+let RAW = null, OPT = null, OUT = null, MAP = null, stop = false;
+$("stopBtn").onclick = () => stop = true;
+$("goBtn").onclick = async () => {
+  const rec = num($("rec").value), play = num($("play").value);
+  if (!(rec > 0 && play > 0)) return toast("Check the frame rate settings");
+  saveProfile(); stop = false; $("goBtn").disabled = true; $("stopBtn").hidden = false; $("progWrap").hidden = false;
+  try {
+    const lm = await load($("model").value), v = $("vid");
+    if (v.readyState < 1) await new Promise(r => v.onloadedmetadata = r);
+    const total = Math.max(1, Math.floor((trim[1] - trim[0]) * play)), maxF = Math.max(30, num($("maxF").value) || 600);
+    const stride = Math.ceil(total / maxF), nF = Math.floor(total / stride), frames = [], times = [];
+    const t0 = performance.now();
+    for (let k = 0; k < nF; k++) {
+      if (stop) break;
+      const ft = trim[0] + (k * stride + .5) / play; await seek(v, Math.min(ft, v.duration - .001));
+      tsBase += Math.max(1, Math.round(1000 * stride / rec));
+      const r = lm.detectForVideo(v, tsBase);
+      const p = r.landmarks && r.landmarks[0], w = r.worldLandmarks && r.worldLandmarks[0];
+      frames.push(p ? { lm: p.map(q => [+q.x.toFixed(5), +q.y.toFixed(5), +(q.visibility ?? 1).toFixed(2)]), wl: w ? w.map(q => [+q.x.toFixed(4), +q.y.toFixed(4), +q.z.toFixed(4)]) : null } : { lm: null, wl: null });
+      times.push(ft);
+      if (k % 5 === 0) { const el = (performance.now() - t0) / 1000, eta = el / (k + 1) * (nF - k - 1);
+        $("prog").style.width = ((k + 1) / nF * 100).toFixed(1) + "%"; $("progTxt").textContent = `Frame ${k + 1} of ${nF} · about ${Math.ceil(eta)} s left`; }
+    }
+    if (frames.length < 10) throw new Error("Too few frames analysed.");
+    // drop leading/trailing frames with no person
+    let a = 0, b = frames.length - 1; while (a < b && !frames[a].lm) a++; while (b > a && !frames[b].lm) b--;
+    RAW = { W: v.videoWidth, H: v.videoHeight, frames: frames.slice(a, b + 1) }; MAP = times.slice(a, b + 1);
+    OPT = currentOpt(rec / stride);
+    if (stride > 1) toast(`Clip was long — analysed every ${stride}th frame (${(rec / stride).toFixed(0)} fps). Trim the clip for full detail.`);
+    run();
+    $("progTxt").textContent = `Done: ${RAW.frames.length} frames in ${((performance.now() - t0) / 1000).toFixed(0)} s.`;
+    show("report");
+  } catch (e) {
+    console.error(e);
+    $("progTxt").textContent = /fetch|import|Failed/i.test(e?.message || "") ? "Couldn't download the pose model — connect to the internet once; after that it works offline." : "Analysis failed: " + (e?.message || e);
+  } finally { $("goBtn").disabled = false; $("stopBtn").hidden = true; gate(); }
+};
+function currentOpt(fps) {
+  return { fps, mode: $("mode").value, view: $("view").value, camera: $("camera").value, height: num($("height").value) || 175, mass: num($("mass").value) || 70,
+    sex: $("sex").value, cutoff: num($("cutoff").value) || 0, speed: num($("speed").value) || 0, liftTrack: $("liftTrack").value, action: $("action").value,
+    limb: $("mode").value === "kick" ? "leg" : "arm", ref: B.refs };
+}
+function run(events) {
+  const o = Object.assign({}, OPT, { ref: B.refs }); if (events) o.events = events;
+  OUT = BIO.analyse(RAW, o); OUT.opt = o; OUT.date = new Date().toISOString(); OUT.ath = curAth();
+  manual = OUT.events.map(e => ({ ...e })); cur = 0;
+  $("scrub").max = OUT.n - 1; $("scrub").value = 0; vid.style.aspectRatio = `${RAW.W} / ${RAW.H}`;
+  renderReport(); renderEvents(); fillReverse(); goFrame(0);
+}
+
+/* ---------- viewer ---------- */
+const vid = $("vid"), ov = $("ov"), octx = ov.getContext("2d"); let cur = 0, playing = 0, manual = [];
+const BONES = [[11, 12], [11, 23], [12, 24], [23, 24], [11, 13], [13, 15], [15, 19], [12, 14], [14, 16], [16, 20], [23, 25], [25, 27], [27, 29], [29, 31], [27, 31], [24, 26], [26, 28], [28, 30], [30, 32], [28, 32], [7, 8]];
+function sizeOv() { const r = vid.getBoundingClientRect(), d = devicePixelRatio || 1; ov.width = r.width * d; ov.height = r.height * d; }
+addEventListener("resize", () => { sizeOv(); draw(); });
+async function goFrame(i) { if (!OUT) return; cur = Math.max(0, Math.min(OUT.n - 1, i)); $("scrub").value = cur;
+  if (vid.src && MAP) await seek(vid, MAP[cur]); draw(); readout(); }
+function project() { // video is object-fit: contain inside the stage
+  const r = vid.getBoundingClientRect(), d = devicePixelRatio || 1, W = OUT ? RAW.W : vid.videoWidth, H = OUT ? RAW.H : vid.videoHeight;
+  const s = Math.min(r.width / W, r.height / H), ox = (r.width - W * s) / 2, oy = (r.height - H * s) / 2;
+  return (x, y) => [(ox + x * s) * d, (oy + y * s) * d]; }
+function stanceAt(i) { return (manual || []).filter(e => (e.side === "L" || e.side === "R") && i >= e.td && i <= e.to).map(e => e.side); }
+function draw() {
+  octx.clearRect(0, 0, ov.width, ov.height); if (!OUT) return;
+  const P = project(), X = OUT.X, Y = OUT.Y, i = cur, d = devicePixelRatio || 1, near = OUT.near, far = near === "L" ? "R" : "L";
+  const sideOf = j => (j % 2 ? "L" : "R"), showFar = $("oFar").checked, st = stanceAt(i);
+  octx.lineCap = "round";
+  for (const [a, b] of BONES) { const sa = a > 10 ? sideOf(a) : null, sb = b > 10 ? sideOf(b) : null;
+    const isFar = (sa === far && sb === far); if (isFar && !showFar) continue;
+    const [x1, y1] = P(X[a][i], Y[a][i]), [x2, y2] = P(X[b][i], Y[b][i]); if (![x1, y1, x2, y2].every(isFinite)) continue;
+    octx.strokeStyle = sa === "L" && sb === "L" ? "rgba(63,220,255,.95)" : sa === "R" && sb === "R" ? "rgba(255,122,92,.95)" : "rgba(230,241,255,.85)";
+    octx.globalAlpha = isFar ? .55 : 1; octx.lineWidth = 4 * d; octx.beginPath(); octx.moveTo(x1, y1); octx.lineTo(x2, y2); octx.stroke(); }
+  octx.globalAlpha = 1;
+  for (const s of st) { const J = BIO.SIDES[s]; for (const j of [J.heel, J.toe]) { const [x, y] = P(X[j][i], Y[j][i]); octx.fillStyle = "#4be39a"; octx.beginPath(); octx.arc(x, y, 7 * d, 0, 7); octx.fill(); } }
+  if (OUT.ground && OUT.opt.camera !== "pan") { // ground line
+    const g = OUT.ground, f2x = f => f / OUT.mpp / OUT.dir, u2y = u => RAW.H - u / OUT.mpp; const fA = 0, fB = RAW.W * OUT.mpp * OUT.dir;
+    const [x1, y1] = P(f2x(fA), u2y(g(fA))), [x2, y2] = P(f2x(fB), u2y(g(fB))); octx.strokeStyle = "rgba(75,227,154,.5)"; octx.setLineDash([8 * d, 6 * d]); octx.lineWidth = 2 * d;
+    octx.beginPath(); octx.moveTo(x1, y1); octx.lineTo(x2, y2); octx.stroke(); octx.setLineDash([]); }
+  if ($("oCom").checked) {
+    if ($("oTrail").checked) { octx.strokeStyle = "rgba(255,196,107,.8)"; octx.lineWidth = 2 * d; octx.beginPath();
+      for (let k = Math.max(0, i - 60); k <= i; k++) { const [x, y] = P(OUT.com.x[k], OUT.com.y[k]); k === Math.max(0, i - 60) ? octx.moveTo(x, y) : octx.lineTo(x, y); } octx.stroke(); }
+    const [cx, cy] = P(OUT.com.x[i], OUT.com.y[i]); octx.fillStyle = "#ffc46b"; octx.strokeStyle = "#000"; octx.lineWidth = 2 * d;
+    octx.beginPath(); octx.arc(cx, cy, 8 * d, 0, 7); octx.fill(); octx.stroke();
+    octx.strokeStyle = "rgba(255,196,107,.5)"; octx.setLineDash([4 * d, 4 * d]); octx.beginPath(); octx.moveTo(cx, cy); octx.lineTo(cx, ov.height); octx.stroke(); octx.setLineDash([]); }
+  if ($("oAngles").checked) {
+    const A = OUT.angles, lab = (j, txt, col) => { const [x, y] = P(X[j][i], Y[j][i]); if (!isFinite(x)) return; octx.font = `${13 * d}px system-ui`;
+      const w = octx.measureText(txt).width + 10 * d; octx.fillStyle = "rgba(6,11,22,.8)"; octx.fillRect(x + 8 * d, y - 10 * d, w, 20 * d); octx.fillStyle = col; octx.fillText(txt, x + 13 * d, y + 5 * d); };
+    for (const s of showFar ? ["L", "R"] : [near]) { const J = BIO.SIDES[s], col = s === "L" ? "#3fdcff" : "#ff7a5c";
+      lab(J.kn, `${s} knee ${fmt(A[s].knee[i], 0)}°`, col); lab(J.hip, `${s} hip ${fmt(A[s].hip[i], 0)}°`, col); }
+    const [sx, sy] = P((X[11][i] + X[12][i]) / 2, (Y[11][i] + Y[12][i]) / 2); octx.fillStyle = "#e6f1ff"; octx.font = `${13 * d}px system-ui`; octx.fillText(`trunk ${fmt(A.trunk[i], 0)}°`, sx + 10 * d, sy - 10 * d); }
+}
+function readout() {
+  if (!OUT) return; const i = cur, A = OUT.angles, st = stanceAt(i), ms = i / OUT.fps * 1000;
+  $("frameHd").textContent = `Frame ${i + 1} / ${OUT.n} · ${ms.toFixed(0)} ms · ${st.length ? st.join("+") + " stance" : /sprint|distance|jump/.test(OUT.opt.mode) ? "flight / swing" : ""}`;
+  const rows = [["Hip", "hip"], ["Knee", "knee"], ["Ankle (dorsiflexion)", "ankle"], ["Thigh vs vertical", "thigh"], ["Shin forward lean", "shin"], ["Shoulder", "shoulder"], ["Elbow", "elbow"]];
+  $("readout").innerHTML = `<span class="note"></span><b class="note" style="color:var(--cy)">Left</b><b class="note" style="color:var(--co)">Right</b>` +
+    rows.map(([n, k]) => `<span>${n}</span><b>${fmt(A.L[k][i], 0)}°</b><b>${fmt(A.R[k][i], 0)}°</b>`).join("") +
+    `<span>Trunk lean</span><b>${fmt(A.trunk[i], 0)}°</b><b></b><span>Thigh separation</span><b>${fmt(Math.abs(A.sep[i]), 0)}°</b><b></b>` +
+    `<span>CoM height</span><b>${fmt(OUT.com.u[i], 2)} m</b><b></b><span>CoM speed (fwd / up)</span><b>${fmt(OUT.com.vf[i], 2)}</b><b>${fmt(OUT.com.vu[i], 2)} m/s</b>`;
+}
+$("scrub").addEventListener("input", e => goFrame(+e.target.value));
+$("bBack").onclick = () => goFrame(cur - 1); $("bFwd").onclick = () => goFrame(cur + 1); $("bBack10").onclick = () => goFrame(cur - 10); $("bFwd10").onclick = () => goFrame(cur + 10);
+$("bPlay").onclick = async () => { if (playing) { playing = 0; $("bPlay").textContent = "▶ Play"; return; } playing = 1; $("bPlay").textContent = "❚❚ Pause";
+  while (playing && OUT) { if (cur >= OUT.n - 1) await goFrame(0); else await goFrame(cur + 1); await new Promise(r => setTimeout(r, 40)); } };
+["oAngles", "oCom", "oTrail", "oFar"].forEach(k => $(k).addEventListener("change", draw));
+$("bShot").onclick = () => { if (!OUT) return; const c = document.createElement("canvas"); c.width = ov.width; c.height = ov.height; const x = c.getContext("2d");
+  const r = vid.getBoundingClientRect(), d = devicePixelRatio || 1, s = Math.min(r.width / RAW.W, r.height / RAW.H);
+  x.fillStyle = "#000"; x.fillRect(0, 0, c.width, c.height); x.drawImage(vid, (r.width - RAW.W * s) / 2 * d, (r.height - RAW.H * s) / 2 * d, RAW.W * s * d, RAW.H * s * d); x.drawImage(ov, 0, 0);
+  c.toBlob(b => dl(b, `${curAth().name}-${OUT.opt.mode}-frame${cur + 1}.png`)); };
+
+/* events editor */
+let pending = {};
+document.querySelectorAll("[data-ev]").forEach(b => b.addEventListener("click", () => { if (!OUT) return; const [s, k] = b.dataset.ev.split("-");
+  if (k === "td") { pending[s] = cur; toast(`${s} touchdown at frame ${cur + 1} — now mark toe-off`); }
+  else { if (pending[s] == null) return toast(`Mark ${s} touchdown first`); manual.push({ side: s, td: pending[s], to: cur, auto: false }); pending[s] = null; manual.sort((a, b) => a.td - b.td); renderEvents(); draw(); } }));
+function renderEvents() { const tb = $("evTbl").tBodies[0]; if (!OUT) return;
+  tb.innerHTML = manual.map((e, k) => `<tr><td>${esc(e.label || e.side)}${e.auto ? "" : " ✎"}</td><td class="n"><button data-go="${e.td}">${e.td + 1}</button></td><td class="n"><button data-go="${e.to}">${e.to + 1}</button></td><td class="n">${e.side === "L" || e.side === "R" ? ((e.to - e.td + 1) / OUT.fps * 1000).toFixed(0) + " ms" : ""}</td><td><button data-del="${k}" aria-label="Delete">✕</button></td></tr>`).join("") || `<tr><td colspan="5" class="note">None found.</td></tr>`; }
+$("evTbl").addEventListener("click", e => { const g = e.target.dataset.go, d = e.target.dataset.del; if (g != null) goFrame(+g); if (d != null) { manual.splice(+d, 1); renderEvents(); draw(); } });
+$("reCalc").onclick = () => { if (!OUT) return; if (!/sprint|distance/.test(OUT.opt.mode)) return toast("Manual contacts apply to running and sprint analyses"); const keep = cur; run(manual.filter(e => e.side === "L" || e.side === "R")); goFrame(keep); toast("Recalculated with your contacts"); };
+$("evReset").onclick = () => { if (!OUT) return; run(); toast("Back to automatic detection"); };
+
+/* ---------- report ---------- */
+function refTxt(r) { if (!r) return ""; return `${r.lo}–${r.hi}${r.unit && r.unit !== "ratio" ? " " + r.unit : ""}`; }
+function renderReport() {
+  const o = OUT.opt, a = OUT.ath, cnt = { ok: 0, warn: 0, bad: 0 }; OUT.metrics.forEach(m => cnt[m.status] != null && cnt[m.status]++);
+  $("repHead").innerHTML = `<h2>${esc(a.name)} · ${MODE_NAME[o.mode]}</h2><div class="note">${new Date(OUT.date).toLocaleString("en-AU")} · ${OUT.n} frames at ${fmt(OUT.fps, 0)} fps · smoothing ${fmt(OUT.cutoff, 1)} Hz · ${o.view} view, ${o.camera === "pan" ? "panning" : "fixed"} camera · height ${o.height} cm, mass ${o.mass} kg</div>
+    <div class="chips"><span class="tag ok">${cnt.ok} on target</span><span class="tag warn">${cnt.warn} watch</span><span class="tag bad">${cnt.bad} work-on</span><span class="tag">${OUT.near === "L" ? "Left" : "Right"} side nearest camera</span></div>`;
+  $("repWarn").innerHTML = OUT.warnings.map(w => `<div class="warnbox">⚠ ${esc(w)}</div>`).join("");
+  $("mTbl").tBodies[0].innerHTML = OUT.metrics.filter(m => !m.minor || o.mode === "any").map(m => `<tr><td>${esc(m.label)}${m.extra ? `<br><span class="note">${esc(m.extra)}</span>` : ""}${m.ref && m.ref.note ? `<br><span class="note">${esc(m.ref.note)}</span>` : ""}</td>
+    <td class="n"><b>${m.text ? esc(m.text) : fmt(m.value, m.dp ?? 2)}</b> ${m.text ? "" : esc(m.unit || "")}</td><td class="n">${fmt(m.L, m.dp ?? 2)}</td><td class="n">${fmt(m.R, m.dp ?? 2)}</td>
+    <td class="n">${isFinite(m.sym) ? fmt(m.sym, 0) + "%" : ""}</td><td class="n note">${refTxt(m.ref)}</td><td>${m.status && m.status !== "info" ? `<span class="tag ${m.status}">${{ ok: "OK", warn: "Watch", bad: "Work on" }[m.status]}</span>` : ""}</td></tr>`).join("");
+  $("cues").innerHTML = (OUT.cues.length ? OUT.cues : [{ s: "info", t: "No automatic cues for this movement — use the curves and joint table." }]).map(c => `<div class="cue ${c.s}">${esc(c.t)}${c.d && c.d.length ? `<ul>${c.d.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}</div>`).join("")
+    + (OUT.joints ? `<h2 style="margin-top:14px">Joint ranges</h2><div class="scroll"><table><tr><th>Joint</th><th class="n">L min–max</th><th class="n">R min–max</th><th class="n">Peak speed L/R (°/s)</th></tr>${["hip", "knee", "ankle", "shoulder", "elbow"].map(j => { const l = OUT.joints.find(r => r.joint === j && r.side === "L"), r = OUT.joints.find(r => r.joint === j && r.side === "R"); return `<tr><td>${j}</td><td class="n">${fmt(l.min, 0)}–${fmt(l.max, 0)}°</td><td class="n">${fmt(r.min, 0)}–${fmt(r.max, 0)}°</td><td class="n">${fmt(l.wmax, 0)} / ${fmt(r.wmax, 0)}</td></tr>`; }).join("")}</table></div>` : "");
+  // step / rep table
+  const sc = $("stepCard"), t = $("stepTbl");
+  if (OUT.steps && OUT.steps.length) { sc.hidden = false; const cols = [["side", "Side", 0], ["tc", "Contact s", 3], ["tf", "Flight s", 3], ["sl", "Step m", 2], ["sf", "Freq Hz", 2], ["v", "Speed m/s", 2], ["tdd", "TD dist m", 2], ["shinTD", "Shin TD °", 0], ["kneeYield", "Knee yield °", 0], ["trunkTO", "Trunk TO °", 0], ["sepTO", "Sep TO °", 0], ["fmaxBW", "Fpeak ×BW", 2]];
+    t.innerHTML = `<tr><th>#</th>${cols.map(c => `<th class="n">${c[1]}</th>`).join("")}</tr>` + OUT.steps.map((s, k) => `<tr><td><button data-go="${s.td}">${k + 1}</button></td>${cols.map(c => `<td class="n">${c[0] === "side" ? s.side : fmt(s[c[0]], c[2])}</td>`).join("")}</tr>`).join(""); }
+  else if (OUT.reps && OUT.reps.length) { sc.hidden = false; t.innerHTML = `<tr><th>Rep</th><th class="n">Mean vel m/s</th><th class="n">Peak vel</th><th class="n">ROM cm</th><th class="n">Up s</th><th class="n">Down s</th><th class="n">Hip below knee cm</th></tr>` + OUT.reps.map((r, k) => `<tr><td><button data-go="${r.bottom}">${k + 1}</button></td><td class="n">${fmt(r.mcv)}</td><td class="n">${fmt(r.pcv)}</td><td class="n">${fmt(r.rom * 100, 0)}</td><td class="n">${fmt(r.tcon)}</td><td class="n">${fmt(r.tecc)}</td><td class="n">${fmt(r.depth * 100, 0)}</td></tr>`).join(""); }
+  else sc.hidden = true;
+  // chart choices
+  const ch = [["knee", "Knee angle L/R"], ["hip", "Hip angle L/R"], ["thigh", "Thigh angle L/R (swing / retraction)"], ["ankle", "Ankle L/R"], ["trunk", "Trunk lean"], ["com", "Centre of mass height"], ["comv", "Centre of mass speed"], ["elbow", "Elbow L/R"]];
+  if (OUT.series.seq) ch.unshift(["seq", "Kinematic sequence (angular velocity)"]);
+  $("chartSel").innerHTML = ch.map(c => `<option value="${c[0]}">${c[1]}</option>`).join(""); drawChart();
+}
+$("stepTbl").addEventListener("click", e => { const g = e.target.dataset.go; if (g != null) { show("viewer"); goFrame(+g); } });
+$("chartSel").addEventListener("change", drawChart);
+function lineChart(cv, series, opts = {}) {
+  const d = devicePixelRatio || 1, r = cv.getBoundingClientRect(); cv.width = r.width * d; cv.height = r.height * d; const x = cv.getContext("2d"); x.clearRect(0, 0, cv.width, cv.height);
+  const pad = { l: 46 * d, r: 12 * d, t: 14 * d, b: 24 * d }, W = cv.width - pad.l - pad.r, H = cv.height - pad.t - pad.b;
+  const all = series.flatMap(s => s.y.filter(isFinite)); if (!all.length) return; let lo = Math.min(...all), hi = Math.max(...all); if (hi - lo < 1e-6) { hi += 1; lo -= 1; } const m = (hi - lo) * .08; lo -= m; hi += m;
+  const n = Math.max(...series.map(s => s.y.length)), X = i => pad.l + (opts.x ? (opts.x[i] - opts.x[0]) / (opts.x[opts.x.length - 1] - opts.x[0] || 1) : i / Math.max(1, n - 1)) * W, Y = v => pad.t + (1 - (v - lo) / (hi - lo)) * H;
+  for (const [a, b, col] of opts.bands || []) { x.fillStyle = col; x.fillRect(X(a), pad.t, Math.max(1, X(b) - X(a)), H); }
+  x.strokeStyle = "#1c2a44"; x.fillStyle = "#8aa0bf"; x.font = `${11 * d}px system-ui`; x.lineWidth = 1;
+  for (let k = 0; k <= 4; k++) { const v = lo + (hi - lo) * k / 4, y = Y(v); x.beginPath(); x.moveTo(pad.l, y); x.lineTo(pad.l + W, y); x.stroke(); x.fillText(v.toFixed(Math.abs(hi - lo) < 5 ? 2 : 0), 4 * d, y + 4 * d); }
+  if (opts.xlab) x.fillText(opts.xlab, pad.l, cv.height - 6 * d);
+  if (opts.mark != null) { x.strokeStyle = "#e6f1ff55"; x.beginPath(); x.moveTo(X(opts.mark), pad.t); x.lineTo(X(opts.mark), pad.t + H); x.stroke(); }
+  series.forEach((s, k) => { x.strokeStyle = s.c; x.lineWidth = 2 * d; x.beginPath(); let st = false; s.y.forEach((v, i) => { if (!isFinite(v)) { st = false; return; } st ? x.lineTo(X(i), Y(v)) : x.moveTo(X(i), Y(v)); st = true; }); x.stroke();
+    x.fillStyle = s.c; x.fillText(s.name, pad.l + 8 * d + k * 110 * d, pad.t + 12 * d); });
+}
+function drawChart() {
+  if (!OUT || $("tab-report").hidden) return; const k = $("chartSel").value, A = OUT.angles, cv = $("chart");
+  const bands = (OUT.events || []).filter(e => e.side === "L" || e.side === "R").map(e => [e.td, e.to, e.side === "L" ? "rgba(63,220,255,.10)" : "rgba(255,122,92,.10)"]);
+  const L = "#3fdcff", R = "#ff7a5c", xlab = `frames (${fmt(OUT.fps, 0)} fps) · shaded = ground contact`;
+  let s;
+  if (k === "seq") { const cols = ["#8aa0bf", "#e6f1ff", "#3fdcff", "#ffc46b", "#ff7a5c"]; s = OUT.series.seq.map((q, i) => ({ name: q.name, y: q.y, c: cols[i % cols.length] })); }
+  else if (k === "trunk") s = [{ name: "Trunk °", y: A.trunk, c: "#ffc46b" }];
+  else if (k === "com") s = [{ name: "CoM height m", y: OUT.com.u, c: "#4be39a" }];
+  else if (k === "comv") s = [{ name: "Forward m/s", y: OUT.com.vf, c: "#4be39a" }, { name: "Vertical m/s", y: OUT.com.vu, c: "#ffc46b" }];
+  else s = [{ name: "Left", y: A.L[k], c: L }, { name: "Right", y: A.R[k], c: R }];
+  lineChart(cv, s, { bands, xlab, mark: cur });
+  $("chartNote").textContent = { knee: "Knee flexion (0 = straight). Watch the bend right after touchdown — less yield = stiffer, faster contact.", thigh: "Thigh vs vertical (+ = forward). The fall just before touchdown is the retraction ('pawback').", com: "Centre-of-mass height — the step-to-step bounce.", seq: "Each segment should peak a little later and faster than the one inside it (proximal → distal)." }[k] || "";
+}
+
+/* exports */
+function dl(blob, name) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name.replace(/[^\w.\-]+/g, "_"); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
+function summaryText(o = OUT) { const lines = [`${o.ath.name} — ${MODE_NAME[o.opt.mode]} (${new Date(o.date).toLocaleDateString("en-AU")})`];
+  for (const m of o.metrics.filter(m => isFinite(m.value) && !m.minor).slice(0, 14)) lines.push(`• ${m.label}: ${m.text || fmt(m.value, m.dp ?? 2)} ${m.text ? "" : m.unit || ""}${m.status === "warn" ? " (watch)" : m.status === "bad" ? " (work on)" : ""}`);
+  for (const c of o.cues.filter(c => c.s !== "ok").slice(0, 4)) lines.push(`→ ${c.t}`); return lines.join("\n"); }
+$("copyBtn").onclick = async () => { if (!OUT) return; try { await navigator.clipboard.writeText(summaryText()); toast("Summary copied"); } catch { toast("Copy blocked by the browser"); } };
+$("csvBtn").onclick = () => { if (!OUT) return; const A = OUT.angles, hd = ["frame", "ms", "trunk", ...["L", "R"].flatMap(s => ["hip", "knee", "ankle", "thigh", "shin", "shoulder", "elbow"].map(k => s + "_" + k)), "com_f_m", "com_u_m", "com_vf", "com_vu", "stance"];
+  const rows = [hd.join(",")]; for (let i = 0; i < OUT.n; i++) rows.push([i + 1, (i / OUT.fps * 1000).toFixed(1), A.trunk[i], ...["L", "R"].flatMap(s => ["hip", "knee", "ankle", "thigh", "shin", "shoulder", "elbow"].map(k => A[s][k][i])), OUT.com.f[i], OUT.com.u[i], OUT.com.vf[i], OUT.com.vu[i], stanceAt(i).join("+")].map(v => typeof v === "number" ? v.toFixed(3) : v).join(","));
+  rows.push("", "metric,value,unit,L,R,status"); OUT.metrics.forEach(m => rows.push([`"${m.label}"`, m.text || fmt(m.value, 4), m.unit, fmt(m.L, 4), fmt(m.R, 4), m.status || ""].join(",")));
+  dl(new Blob([rows.join("\n")], { type: "text/csv" }), `${OUT.ath.name}-${OUT.opt.mode}-${OUT.date.slice(0, 10)}.csv`); };
+$("jsonBtn").onclick = () => { if (!OUT) return; dl(new Blob([JSON.stringify({ v: 1, ath: OUT.ath, date: OUT.date, opt: OUT.opt, raw: RAW, map: MAP, events: manual })], { type: "application/json" }), `${OUT.ath.name}-${OUT.opt.mode}-${OUT.date.slice(0, 10)}-data.json`); };
+$("loadJson").onclick = () => $("jsonIn").click();
+$("jsonIn").addEventListener("change", async e => { const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+  try { const d = JSON.parse(await f.text()); RAW = d.raw; MAP = d.map; OPT = d.opt; run(d.events && d.events.some(x => !x.auto) ? d.events.filter(x => x.side === "L" || x.side === "R") : undefined); OUT.date = d.date; OUT.ath = d.ath; renderReport(); toast("Loaded — video isn't stored, so the Viewer shows the skeleton only"); }
+  catch { toast("That file isn't Biomech Lab data"); } });
+$("saveBtn").onclick = () => { if (!OUT) return; const a = OUT.ath; if (a.id !== "me" && !$("consent").checked) return toast("Tick video consent for this athlete first");
+  B.sessions.push({ id: Date.now().toString(36), athleteId: a.id, athleteName: a.name, date: OUT.date, mode: OUT.opt.mode, fps: OUT.fps, opt: { view: OUT.opt.view, camera: OUT.opt.camera, height: OUT.opt.height, mass: OUT.opt.mass },
+    metrics: OUT.metrics.filter(m => isFinite(m.value)).map(m => ({ key: m.key, label: m.label, value: +(+m.value).toFixed(4), unit: m.unit, dp: m.dp, status: m.status, L: isFinite(m.L) ? +m.L.toFixed(4) : null, R: isFinite(m.R) ? +m.R.toFixed(4) : null, text: m.text })),
+    cues: OUT.cues.map(c => ({ s: c.s, t: c.t })), warnings: OUT.warnings });
+  persist(); renderHistory(); toast("Saved to history"); };
+
+/* ---------- reverse engineering ---------- */
+const mval = k => { const m = OUT && OUT.metrics.find(x => x.key === k); return m ? m.value : NaN; };
+function fillReverse() { if (!OUT) return; const m = OUT.opt.mode;
+  if (/sprint/.test(m)) { [["rv_v", "v", 2], ["rv_sl", "sl", 2], ["rv_sf", "sf", 2], ["rv_tc", "tc", 3], ["rv_tf", "tf", 3]].forEach(([id, k, dp]) => { const v = mval(k); if (isFinite(v)) $(id).value = v.toFixed(dp); }); $("revMode").value = "sprint"; }
+  if (m === "jump") { const h = mval("h"), tp = mval("tprop"); if (isFinite(h)) { $("rj_h").value = h.toFixed(1); $("rj_t").value = (h + 5).toFixed(0); } if (isFinite(tp)) $("rj_tp").value = tp.toFixed(3); $("revMode").value = "jump"; }
+  if (m === "distance") { const sf = mval("sf"), sl = mval("sl"); if (isFinite(sf)) $("rp_cad").value = (sf * 60).toFixed(0); if (isFinite(sl)) $("rp_sl").value = sl.toFixed(2); $("revMode").value = "pace"; }
+  revUI(); }
+function revUI() { const m = $("revMode").value; $("revSprint").hidden = m !== "sprint"; $("revJump").hidden = m !== "jump"; $("revPace").hidden = m !== "pace"; calcRev(); }
+$("revMode").addEventListener("change", revUI);
+document.querySelectorAll("#tab-reverse input").forEach(i => i.addEventListener("input", e => { if (e.target.id === "rv_fly" && num(e.target.value) > 0) $("rv_target").value = (10 / num(e.target.value)).toFixed(2); if (e.target.id === "rv_fly30" && num(e.target.value) > 0) $("rv_target").value = (30 / num(e.target.value)).toFixed(2); calcRev(); }));
+const pc = v => (v >= 0 ? "+" : "") + v.toFixed(1) + "%";
+function calcRev() {
+  const mass = num($("mass").value) || 70, height = num($("height").value) || 175, m = $("revMode").value;
+  if (m === "sprint") {
+    const cur = { v: num($("rv_v").value), sl: num($("rv_sl").value), sf: num($("rv_sf").value), tc: num($("rv_tc").value), tf: num($("rv_tf").value), mass, height }, tv = num($("rv_target").value);
+    if (!(cur.v > 0 && cur.tc > 0 && tv > 0)) { $("rvOut").innerHTML = `<p class="note">Fill speed, step length, frequency, contact and flight (from a max-velocity analysis), then a target speed.</p>`; return; }
+    if (!(cur.sl > 0)) cur.sl = cur.v / cur.sf; if (!(cur.sf > 0)) cur.sf = cur.v / cur.sl; cur.fAvg = (1 / cur.sf) / cur.tc;
+    const now = BIO.springMass(mass, cur.v, cur.tc, cur.tf, .53 * height / 100), ops = BIO.reverseSprint(cur, { v: tv });
+    const Lc = cur.v * cur.tc, gain = (tv / cur.v - 1) * 100;
+    $("rvOut").innerHTML = `<div class="guide"><b>The physics chain.</b> Speed = step length × step frequency. The distance the body travels while the foot is on the ground (contact length, now <b>${Lc.toFixed(2)} m</b>) stays fairly constant for an athlete, so going ${pc(gain)} faster means contact must shrink to <b>${(Lc / tv * 1000).toFixed(0)} ms</b> (now ${(cur.tc * 1000).toFixed(0)}). Over each step the ground must still return body weight on average, so the shorter the contact relative to the step, the bigger the force.</div>
+      <div class="scroll"><table style="margin-top:10px"><tr><th>Route to ${tv.toFixed(2)} m/s</th><th class="n">Step m</th><th class="n">Freq Hz</th><th class="n">Contact ms</th><th class="n">Flight ms</th><th class="n">Mean stance force ×BW</th><th class="n">Peak ×BW</th><th class="n">Leg stiffness kN/m</th></tr>
+      <tr><td class="note">Now</td><td class="n">${fmt(cur.sl)}</td><td class="n">${fmt(cur.sf)}</td><td class="n">${(cur.tc * 1000).toFixed(0)}</td><td class="n">${(cur.tf * 1000).toFixed(0)}</td><td class="n">${fmt(cur.fAvg)}</td><td class="n">${fmt(now.fmaxBW)}</td><td class="n">${fmt(now.kleg, 1)}</td></tr>
+      ${ops.map(o => `<tr><td>${esc(o.name)}${o.possible ? "" : ' <span class="tag bad">no flight left — not realistic</span>'}</td><td class="n">${fmt(o.sl)}<br><span class="note">${pc(o.dSL)}</span></td><td class="n">${fmt(o.sf)}<br><span class="note">${pc(o.dSF)}</span></td><td class="n">${(o.tc * 1000).toFixed(0)}<br><span class="note">${pc(o.dTc)}</span></td><td class="n">${(o.tf * 1000).toFixed(0)}</td><td class="n">${fmt(o.fAvg)}<br><span class="note">${pc(o.dF)}</span></td><td class="n">${fmt(o.fmaxBW)}</td><td class="n">${fmt(o.kleg, 1)}</td></tr>`).join("")}</table></div>
+      <div class="cue info"><b>What to train for this target</b><ul>
+        <li>Contact has to drop by ~${(cur.tc * 1000 - Lc / tv * 1000).toFixed(0)} ms → reactive strength and stiffness: pogos, hurdle hops, low drop jumps (contact &lt; 0.20 s), isometric ankle/knee holds.</li>
+        <li>Longer steps at the same rhythm (route 1) need the most extra force (${pc(ops[0].dF)} mean stance force) → max strength + hip-extension power (heavy sled, trap-bar jumps, Nordics/hamstring work for the 'pull back').</li>
+        <li>Faster rhythm at the same step (route 2) keeps the force multiple but must deliver it faster → front-side mechanics and swing speed: wicket runs, fast-leg drills, hip-flexor strength.</li>
+        <li>Most athletes improve through a mix (route 3). Re-film every 4–6 weeks and see which lever is actually moving.</li></ul></div>`;
+  }
+  if (m === "jump") { const h = num($("rj_h").value), tp = num($("rj_tp").value) || .25, t = num($("rj_t").value);
+    if (!(h > 0 && t > 0)) { $("rjOut").innerHTML = `<p class="note">Enter current and target jump height.</p>`; return; }
+    const r = BIO.reverseJump({ mass, h, tprop: tp }, t);
+    $("rjOut").innerHTML = `<div class="guide"><b>The physics chain.</b> Jump height is set only by take-off velocity (h = v²/2g). Velocity comes from net impulse (force × time above body weight). So ${t} cm needs a take-off speed of <b>${r.v0.toFixed(2)} m/s</b> and <b>${pc(r.dImpulse)}</b> more net impulse than ${h} cm.</div>
+      <table style="margin-top:10px"><tr><td>Take-off velocity</td><td class="n">${r.v0.toFixed(2)} m/s</td></tr><tr><td>Flight time</td><td class="n">${(r.tf * 1000).toFixed(0)} ms</td></tr>
+      <tr><td>Mean force needed if propulsion stays ${(tp * 1000).toFixed(0)} ms</td><td class="n">${r.FmeanBW.toFixed(2)} × BW (now ${r.FmeanNowBW.toFixed(2)})</td></tr>
+      <tr><td>…or propulsion time needed at today's force</td><td class="n">${(r.tpIfForceSame * 1000).toFixed(0)} ms (deeper / longer push)</td></tr>
+      <tr><td>Peak power at target (Sayers)</td><td class="n">${r.power.toFixed(0)} W</td></tr></table>
+      <div class="cue info"><b>What to train</b><ul><li>More force in the same time → max strength (squat, trap-bar) then convert with jump squats / loaded CMJ.</li><li>Time-limited sports (sprint, reactive jumps) can't use a longer push — prioritise rate of force development and stretch-shortening work.</li></ul></div>`; }
+  if (m === "pace") { const dist = num($("rp_d").value), ts = parseTime($("rp_t").value), cad = num($("rp_cad").value), sl = num($("rp_sl").value);
+    if (!(dist > 0 && ts > 0)) { $("rpOut").innerHTML = `<p class="note">Enter distance and target time.</p>`; return; }
+    const v = dist / ts, sf = cad / 60;
+    $("rpOut").innerHTML = `<table><tr><td>Average speed needed</td><td class="n">${v.toFixed(2)} m/s (${Math.floor(1000 / v / 60)}:${String(Math.round(1000 / v % 60)).padStart(2, "0")} /km)</td></tr>
+      ${sf > 0 ? `<tr><td>Step length needed at ${cad.toFixed(0)} spm</td><td class="n">${(v / sf).toFixed(2)} m ${sl > 0 ? `(${pc((v / sf / sl - 1) * 100)})` : ""}</td></tr>` : ""}
+      ${sl > 0 ? `<tr><td>Cadence needed at ${sl.toFixed(2)} m steps</td><td class="n">${(v / sl * 60).toFixed(0)} spm ${sf > 0 ? `(${pc((v / sl / sf - 1) * 100)})` : ""}</td></tr>` : ""}</table>
+      <p class="note">This is the average over the race. Film at goal pace (not easy pace) for the "now" numbers; for 800 m, compare the first and last 200 m to see which lever drops off with fatigue.</p>`; }
+}
+function parseTime(s) { s = String(s || "").trim(); if (!s) return NaN; const p = s.split(":").map(num); return p.length === 2 ? p[0] * 60 + p[1] : p[0]; }
+
+/* ---------- history ---------- */
+function mySessions() { return B.sessions.filter(s => s.athleteId === $("ath").value).sort((a, b) => b.date.localeCompare(a.date)); }
+function keyNums(s) { return s.metrics.filter(m => m.status && m.status !== "info").slice(0, 3).map(m => `${m.label.split(" (")[0]} ${m.text || fmt(m.value, m.dp ?? 2)}${m.text ? "" : " " + (m.unit || "")}`).join(" · ") || s.metrics.slice(0, 3).map(m => `${m.label.split(" (")[0]} ${fmt(m.value, m.dp ?? 2)}`).join(" · "); }
+function renderHistory() { const list = mySessions();
+  $("hTbl").tBodies[0].innerHTML = list.map(s => `<tr><td><input type="checkbox" data-c="${s.id}"></td><td>${new Date(s.date).toLocaleDateString("en-AU")}</td><td>${MODE_NAME[s.mode]}</td><td class="note">${esc(keyNums(s))}</td><td><button data-d="${s.id}" aria-label="Delete">✕</button></td></tr>`).join("") || `<tr><td colspan="5" class="note">No saved analyses for this athlete yet.</td></tr>`;
+  const modes = [...new Set(list.map(s => s.mode))]; $("trMode").innerHTML = modes.map(m => `<option value="${m}">${MODE_NAME[m]}</option>`).join(""); trMetrics(); }
+function trMetrics() { const ss = mySessions().filter(s => s.mode === $("trMode").value), keys = new Map(); ss.forEach(s => s.metrics.forEach(m => !m.text && keys.set(m.key, m.label)));
+  $("trMetric").innerHTML = [...keys].map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join(""); renderTrend(); }
+$("trMode").addEventListener("change", trMetrics); $("trMetric").addEventListener("change", renderTrend);
+function renderTrend() { if ($("tab-history").hidden) return; const ss = mySessions().filter(s => s.mode === $("trMode").value).reverse(), k = $("trMetric").value;
+  const y = ss.map(s => (s.metrics.find(m => m.key === k) || {}).value ?? NaN); if (y.filter(isFinite).length) lineChart($("trChart"), [{ name: ($("trMetric").selectedOptions[0] || {}).text || k, y, c: "#3fdcff" }], { xlab: ss.length ? `${new Date(ss[0].date).toLocaleDateString("en-AU")} → ${new Date(ss[ss.length - 1].date).toLocaleDateString("en-AU")}` : "" }); }
+$("hTbl").addEventListener("click", e => { const d = e.target.dataset.d; if (d && confirm("Delete this analysis?")) { B.sessions = B.sessions.filter(s => s.id !== d); persist(); renderHistory(); } });
+$("cmpBtn").onclick = () => { const ids = [...document.querySelectorAll("[data-c]:checked")].map(c => c.dataset.c); if (ids.length !== 2) return toast("Tick exactly two analyses");
+  const [a, b] = ids.map(id => B.sessions.find(s => s.id === id)).sort((p, q) => p.date.localeCompare(q.date)); const keys = [...new Set([...a.metrics, ...b.metrics].map(m => m.key))];
+  $("cmpTbl").innerHTML = `<tr><th>Measure</th><th class="n">${new Date(a.date).toLocaleDateString("en-AU")}</th><th class="n">${new Date(b.date).toLocaleDateString("en-AU")}</th><th class="n">Change</th></tr>` + keys.map(k => { const x = a.metrics.find(m => m.key === k), y = b.metrics.find(m => m.key === k), m = x || y;
+    const ch = x && y && isFinite(x.value) && isFinite(y.value) ? y.value - x.value : NaN; return `<tr><td>${esc(m.label)}</td><td class="n">${x ? x.text || fmt(x.value, m.dp ?? 2) : "–"}</td><td class="n">${y ? y.text || fmt(y.value, m.dp ?? 2) : "–"}</td><td class="n">${isFinite(ch) ? (ch >= 0 ? "+" : "") + fmt(ch, m.dp ?? 2) + " " + (m.unit || "") : ""}</td></tr>`; }).join("");
+  $("cmpCard").hidden = false; };
+$("expAll").onclick = () => dl(new Blob([JSON.stringify(B, null, 1)], { type: "application/json" }), `jarvis-biomech-backup-${new Date().toISOString().slice(0, 10)}.json`);
+
+/* ---------- reference bands ---------- */
+const BMODES = { sprint_maxv: "Sprint max velocity", sprint_accel: "Sprint acceleration", distance: "Running economy", jump: "Jumps", lift: "Lift", general: "Symmetry" };
+$("bMode").innerHTML = Object.entries(BMODES).map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
+$("bMode").addEventListener("change", renderBands);
+function renderBands() { const m = $("bMode").value, base = BIO.REF[m], over = (B.refs[m] || {});
+  $("bTbl").tBodies[0].innerHTML = Object.entries(base).map(([k, r]) => { const o = Object.assign({}, r, over[k] || {}); return `<tr data-k="${k}"><td>${esc(k)} <span class="note">(${esc(r.unit)})</span></td><td><input data-f="lo" value="${o.lo}" inputmode="decimal" style="width:90px"></td><td><input data-f="hi" value="${o.hi}" inputmode="decimal" style="width:90px"></td><td class="note">${esc(r.better || "in range")}</td><td class="note">${esc(r.note || "")}</td></tr>`; }).join(""); }
+$("bSave").onclick = () => { const m = $("bMode").value; B.refs[m] = B.refs[m] || {};
+  document.querySelectorAll("#bTbl tr[data-k]").forEach(tr => { const lo = num(tr.querySelector('[data-f="lo"]').value), hi = num(tr.querySelector('[data-f="hi"]').value); if (isFinite(lo) && isFinite(hi)) B.refs[m][tr.dataset.k] = { lo, hi }; });
+  persist(); toast("Bands saved"); if (OUT) { run(manual.some(e => !e.auto) ? manual.filter(e => e.side === "L" || e.side === "R") : undefined); } };
+$("bReset").onclick = () => { delete B.refs[$("bMode").value]; persist(); renderBands(); toast("Defaults restored"); };
+
+/* ---------- boot ---------- */
+fillAth(); modeUI(); revUI();
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => { });

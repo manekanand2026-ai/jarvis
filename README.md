@@ -49,3 +49,14 @@ Replace the changed files in the GitHub repository. Phones pick up the new versi
 - Camera site positions are **estimates** from body landmarks: good for checking a pen mark is in the right area, not for mm-level landmarking. ISAK palpation stays the reference.
 - The camera guide works best facing the athlete square-on, full body in frame, in good light.
 - Voice entry needs Chrome on Android and an internet connection (Google's speech service).
+
+## Biomech Lab (biomech.html) — v1.0, Dec 2026
+Video biomechanics on the phone. Open from the "Biomech Lab →" link in the Jarvis header.
+- **Movements:** sprint acceleration, sprint max velocity, running economy (400 m–distance), CMJ/squat jump, drop jump, lifts (velocity from video), throws/strikes and kicks (kinematic sequence), any-sport joint angles.
+- **Pipeline:** MediaPipe Pose run frame by frame on the video (on device) → 4th-order zero-lag Butterworth → 14-segment centre of mass (de Leva) → contacts/flight/reps/sequence → metrics vs coach-editable bands → cues and drills.
+- **Beyond-the-eye measures:** touchdown distance to CoM, knee yield in stance, thigh retraction speed, foot speed before contact, step-by-step L/R symmetry, mean stance force (impulse balance), peak force and leg/vertical stiffness (Morin 2005 spring-mass), RSI / RSI-mod, take-off velocity, Sayers power, velocity loss, X-factor.
+- **Reverse-engineer tab:** target speed → step length/frequency routes → contact time and force required → what to train. Also jump height → impulse, and race time → cadence/step length.
+- **Viewer:** frame-by-frame skeleton, CoM trail, ground line, coach correction of touchdown/toe-off, save annotated frame.
+- **Data:** `localStorage["jarvis.bio.v1"]`, reads athletes from `jarvis.v1`. Video consent tick required per athlete (except "Me / demo"). Export CSV / full data (re-openable) / backup.
+- **Files:** biomech.html, biomech.js (UI), biomech-core.js (engine, no DOM; testable in Node).
+- **Accuracy:** single-camera 2D estimates. Film side-on, tripod, 240 fps slow-mo for running/jumps. Verified on synthetic data: contact/flight within 1 frame, step frequency exact, speed within 1–2%, jump height within ~2% at 240 fps.

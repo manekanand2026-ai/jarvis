@@ -1,0 +1,477 @@
+/* Jarvis Biomech Lab — analysis engine. Pure functions, no DOM (testable in Node).
+   2D video kinematics from MediaPipe Pose landmarks. Coaching aid: values are estimates, not lab-grade.
+   Methods: zero-lag 4th-order Butterworth (Winter 2009), segment masses de Leva (1996),
+   flight-time jump height (h = g·t²/8), spring-mass model (Morin et al. 2005), power (Sayers et al. 1999). */
+(function (root) {
+"use strict";
+const G = 9.81, R2D = 180 / Math.PI;
+const SIDES = { L: { sh: 11, el: 13, wr: 15, idx: 19, hip: 23, kn: 25, an: 27, heel: 29, toe: 31 },
+                R: { sh: 12, el: 14, wr: 16, idx: 20, hip: 24, kn: 26, an: 28, heel: 30, toe: 32 } };
+const SEG = { male:   { head: .0694, trunk: .4346, ua: .0271, fa: .0162, hand: .0061, thigh: .1416, shank: .0433, foot: .0137 },
+              female: { head: .0668, trunk: .4257, ua: .0255, fa: .0138, hand: .0056, thigh: .1478, shank: .0481, foot: .0129 } };
+const SEGPOS = { ua: .5772, fa: .4574, hand: .5, thigh: .4095, shank: .4459, foot: .4415, trunk: .5 };
+const LEG_FRAC = 0.491;      // thigh + shank ≈ 0.245H + 0.246H (Winter anthropometry)
+const LEG_L0 = 0.53;         // leg length for spring-mass model (Morin 2005: 0.53 × stature)
+
+/* ---------- maths helpers ---------- */
+const isNum = v => typeof v === "number" && isFinite(v);
+const mean = a => { const b = a.filter(isNum); return b.length ? b.reduce((s, v) => s + v, 0) / b.length : NaN; };
+const sd = a => { const b = a.filter(isNum), m = mean(b); return b.length > 1 ? Math.sqrt(b.reduce((s, v) => s + (v - m) ** 2, 0) / (b.length - 1)) : NaN; };
+const pct = (a, p) => { const b = a.filter(isNum).sort((x, y) => x - y); if (!b.length) return NaN; const i = (b.length - 1) * p, lo = Math.floor(i); return b[lo] + (b[Math.min(lo + 1, b.length - 1)] - b[lo]) * (i - lo); };
+const median = a => pct(a, .5);
+const maxOf = a => Math.max(...a.filter(isNum)), minOf = a => Math.min(...a.filter(isNum));
+const symIdx = (l, r) => isNum(l) && isNum(r) && (l + r) ? Math.abs(l - r) / (Math.abs(l + r) / 2) * 100 : NaN;
+
+function fillGaps(x, maxGap = 8) {
+  const y = x.slice(), n = y.length; let i = 0;
+  while (i < n) {
+    if (isNum(y[i])) { i++; continue; }
+    let j = i; while (j < n && !isNum(y[j])) j++;
+    const a = i - 1, b = j;
+    if (a >= 0 && b < n && b - a - 1 <= maxGap) for (let k = i; k < j; k++) y[k] = y[a] + (y[b] - y[a]) * (k - a) / (b - a);
+    else if (a < 0 && b < n && b <= maxGap) for (let k = 0; k < b; k++) y[k] = y[b];
+    else if (b >= n && a >= 0 && n - 1 - a <= maxGap) for (let k = i; k < n; k++) y[k] = y[a];
+    i = j;
+  }
+  return y;
+}
+/* 2nd-order Butterworth run forwards and backwards = 4th-order zero-lag; cutoff corrected for the double pass (÷0.802). */
+function lowpass(x, fc, fs) {
+  const n = x.length; if (n < 8 || !(fc > 0)) return x.slice();
+  const f = Math.min(fc / 0.802, fs * 0.45); if (f >= fs * 0.45 && fc >= fs * 0.4) return x.slice();
+  const K = Math.tan(Math.PI * f / fs), nm = 1 / (1 + Math.SQRT2 * K + K * K);
+  const a0 = K * K * nm, a1 = 2 * a0, a2 = a0, b1 = 2 * (K * K - 1) * nm, b2 = (1 - Math.SQRT2 * K + K * K) * nm;
+  const pad = Math.min(n - 1, 24), ext = [];
+  for (let i = pad; i > 0; i--) ext.push(2 * x[0] - x[i]);
+  for (const v of x) ext.push(v);
+  for (let i = n - 2; i >= n - 1 - pad; i--) ext.push(2 * x[n - 1] - x[i]);
+  const run = a => { const y = new Array(a.length); let x1 = a[0], x2 = a[0], y1 = a[0], y2 = a[0];
+    for (let i = 0; i < a.length; i++) { const v = a0 * a[i] + a1 * x1 + a2 * x2 - b1 * y1 - b2 * y2; x2 = x1; x1 = a[i]; y2 = y1; y1 = v; y[i] = v; } return y; };
+  const y = run(run(ext).reverse()).reverse();
+  return y.slice(pad, pad + n);
+}
+function smooth(x, fc, fs) { const f = fillGaps(x); if (!f.some(isNum)) return f; if (f.some(v => !isNum(v))) { // filter finite runs only
+    const out = f.slice(); let i = 0; while (i < f.length) { if (!isNum(f[i])) { i++; continue; } let j = i; while (j < f.length && isNum(f[j])) j++;
+      const seg = lowpass(f.slice(i, j), fc, fs); for (let k = i; k < j; k++) out[k] = seg[k - i]; i = j; } return out; }
+  return lowpass(f, fc, fs); }
+const deriv = (x, fs) => x.map((v, i) => { const a = x[Math.max(0, i - 1)], b = x[Math.min(x.length - 1, i + 1)], d = Math.min(x.length - 1, i + 1) - Math.max(0, i - 1); return d ? (b - a) * fs / d : NaN; });
+function unwrapDeg(a) { const o = a.slice(); for (let i = 1; i < o.length; i++) { if (!isNum(o[i]) || !isNum(o[i - 1])) continue; let d = o[i] - o[i - 1]; while (d > 180) { o[i] -= 360; d -= 360; } while (d < -180) { o[i] += 360; d += 360; } } return o; }
+function runs(bool) { const r = []; let s = -1; for (let i = 0; i <= bool.length; i++) { if (i < bool.length && bool[i]) { if (s < 0) s = i; } else if (s >= 0) { r.push([s, i - 1]); s = -1; } } return r; }
+
+/* ---------- reference bands (defaults; coach-editable in the app) ---------- */
+const REF = {
+  sprint_maxv: {
+    tc: { lo: .08, hi: .11, unit: "s", better: "lower", note: "Trained sprinters at top speed" },
+    tf: { lo: .11, hi: .14, unit: "s" },
+    sf: { lo: 4.2, hi: 5.0, unit: "Hz" },
+    tdd: { lo: 0, hi: .35, unit: "m", better: "lower", note: "Foot ahead of CoM at touchdown — elite sprinters minimise it" },
+    kneeYield: { lo: 0, hi: 25, unit: "°", better: "lower", note: "Extra knee bend after touchdown — elite sprinters minimise it" },
+    trunkTD: { lo: -2, hi: 12, unit: "°" },
+    shinTD: { lo: -12, hi: 6, unit: "°", note: "Shin forward lean at touchdown (− = ankle ahead of knee)" },
+    comOsc: { lo: .03, hi: .08, unit: "m" }
+  },
+  sprint_accel: {
+    tc: { lo: .12, hi: .20, unit: "s", better: "lower" },
+    tdd: { lo: -.15, hi: .05, unit: "m", better: "lower", note: "Foot further behind CoM at touchdown links to a better ratio of forces (early acceleration)" },
+    shinTD: { lo: 25, hi: 60, unit: "°", better: "higher", note: "Shin forward lean at touchdown, first steps" },
+    trunkTO: { lo: 30, hi: 60, unit: "°", better: "higher", note: "Forward trunk at toe-off — explains much of first-step power in world-class men" },
+    sepTO: { lo: 70, hi: 130, unit: "°", better: "higher", note: "Thigh separation at toe-off — larger = better first-step power" },
+    trunkShin: { lo: -10, hi: 10, unit: "°", note: "Trunk vs shin at touchdown (0 = parallel)" }
+  },
+  distance: {
+    cadence: { lo: 165, hi: 200, unit: "spm" },
+    comOsc: { lo: .04, hi: .10, unit: "m", better: "lower" },
+    vratio: { lo: 4, hi: 9, unit: "%", better: "lower" },
+    tdd: { lo: 0, hi: .30, unit: "m", better: "lower", note: "Overstride check" },
+    kneeTD: { lo: 12, hi: 35, unit: "°", note: "Knee bend at touchdown — very straight knee = harsh landing" },
+    tcSym: { lo: 0, hi: 5, unit: "%", better: "lower" }
+  },
+  jump: { kvr: { lo: .8, hi: 2, unit: "ratio", better: "higher", note: "Knee/ankle width ratio (front view) — below ~0.8 = knees caving in (screening only)" } },
+  lift: { vloss: { lo: 0, hi: 20, unit: "%", better: "lower", note: "Velocity loss across the set" } },
+  general: { sym: { lo: 0, hi: 10, unit: "%", better: "lower", note: "Left/right difference" } }
+};
+function grade(v, r) { if (!r || !isNum(v)) return "info"; if (v >= r.lo && v <= r.hi) return "ok";
+  const span = Math.max(r.hi - r.lo, 1e-6), off = v < r.lo ? (r.lo - v) / span : (v - r.hi) / span;
+  if (r.better === "lower" && v < r.lo) return "ok"; if (r.better === "higher" && v > r.hi) return "ok";
+  return off > .5 ? "bad" : "warn"; }
+
+/* ---------- core pipeline ---------- */
+/* raw: { W, H, frames: [ { lm: [[x,y,vis]×33] | null, wl: [[x,y,z]×33] | null } ] }  (lm normalised 0–1)
+   opt: { fps (real capture rate), mode, view ('side'|'front'|'back'), camera ('fixed'|'pan'), height (cm), mass (kg), sex, cutoff (Hz), speed (m/s, optional), ref } */
+function analyse(raw, opt) {
+  const o = Object.assign({ fps: 60, mode: "any", view: "side", camera: "fixed", height: 175, mass: 70, sex: "male", cutoff: 0, speed: 0, liftTrack: "hip", action: "R", limb: "arm" }, opt || {});
+  const REFS = mergeRef(REF, o.ref);
+  const n = raw.frames.length, fs = o.fps, W = raw.W, H = raw.H, warn = [];
+  if (n < 10) throw new Error("Too few frames with a person detected.");
+  const fc = o.cutoff > 0 ? o.cutoff : { sprint_maxv: 14, sprint_accel: 12, distance: 10, jump: 10, dropjump: 14, lift: 6, throw: 16, kick: 16, any: 10 }[o.mode] || 10;
+  const fcU = Math.min(fc, fs * 0.4);
+  if (fc > fs * 0.4) warn.push(`Frame rate ${fs} fps limits smoothing to ${fcU.toFixed(1)} Hz — use slow-motion (120–240 fps) for running and jumps.`);
+  // landmark tracks in pixels, smoothed
+  const X = [], Y = [], V = [];
+  for (let j = 0; j < 33; j++) {
+    const xs = [], ys = [], vs = [];
+    for (const f of raw.frames) { const p = f && f.lm && f.lm[j]; const ok = p && (p[2] == null || p[2] > .15); xs.push(ok ? p[0] * W : NaN); ys.push(ok ? p[1] * H : NaN); vs.push(p ? (p[2] ?? 1) : 0); }
+    X.push(smooth(xs, fcU, fs)); Y.push(smooth(ys, fcU, fs)); V.push(vs);
+  }
+  const missing = raw.frames.filter(f => !f || !f.lm).length; if (missing > n * .2) warn.push(`No person detected in ${missing} of ${n} frames — results may be patchy.`);
+  // scale from leg length
+  const legPx = [];
+  for (let i = 0; i < n; i++) for (const s of ["L", "R"]) { const S = SIDES[s]; legPx.push(Math.hypot(X[S.hip][i] - X[S.kn][i], Y[S.hip][i] - Y[S.kn][i]) + Math.hypot(X[S.kn][i] - X[S.an][i], Y[S.kn][i] - Y[S.an][i])); }
+  const Hm = (o.height || 175) / 100, legLen = LEG_FRAC * Hm, legP = pct(legPx, .9), mpp = legLen / legP;
+  // direction: travel, else facing
+  const hipMidX = X[23].map((v, i) => (v + X[24][i]) / 2);
+  const firstX = median(hipMidX.slice(0, Math.max(3, n * .1 | 0))), lastX = median(hipMidX.slice(-Math.max(3, n * .1 | 0)));
+  let dir = Math.abs(lastX - firstX) > legP * .5 ? Math.sign(lastX - firstX) : Math.sign(median(X[0].map((v, i) => v - (X[7][i] + X[8][i]) / 2))) || 1;
+  const travel = Math.abs(lastX - firstX) * mpp;
+  // near side (side view)
+  const vis = s => mean(["hip", "kn", "an"].flatMap(k => V[SIDES[s][k]]));
+  const near = vis("L") >= vis("R") ? "L" : "R";
+  // metric coordinates: f = forward (m), u = up (m)
+  const F = (j, i) => X[j][i] * mpp * dir, U = (j, i) => (H - Y[j][i]) * mpp;
+  const pt = (j, i) => ({ f: F(j, i), u: U(j, i) });
+  const midp = (a, b) => ({ f: (a.f + b.f) / 2, u: (a.u + b.u) / 2 }), lerp = (a, b, t) => ({ f: a.f + (b.f - a.f) * t, u: a.u + (b.u - a.u) * t });
+  const down = (a, b) => Math.atan2(b.f - a.f, -(b.u - a.u)) * R2D;     // segment from a to b vs downward vertical, forward +
+  const incl = (a, b, c) => { const v1 = [a.f - b.f, a.u - b.u], v2 = [c.f - b.f, c.u - b.u]; return Math.acos(Math.max(-1, Math.min(1, (v1[0] * v2[0] + v1[1] * v2[1]) / (Math.hypot(...v1) * Math.hypot(...v2))))) * R2D; };
+  // angle series
+  const A = { trunk: [], L: {}, R: {}, sep: [] };
+  for (const s of ["L", "R"]) for (const k of ["thigh", "shank", "hip", "knee", "ankle", "elbow", "shoulder", "shin"]) A[s][k] = [];
+  const com = { f: [], u: [], x: [], y: [] }, seg = SEG[o.sex] || SEG.male;
+  for (let i = 0; i < n; i++) {
+    const shM = midp(pt(11, i), pt(12, i)), hipM = midp(pt(23, i), pt(24, i));
+    const lean = Math.atan2(shM.f - hipM.f, shM.u - hipM.u) * R2D; A.trunk.push(lean);
+    let cf = 0, cu = 0; const add = (p, m) => { cf += p.f * m; cu += p.u * m; };
+    const head = isNum(X[7][i]) && isNum(X[8][i]) ? midp(pt(7, i), pt(8, i)) : pt(0, i);
+    add(head, seg.head); add(lerp(shM, hipM, SEGPOS.trunk), seg.trunk);
+    for (const s of ["L", "R"]) {
+      const S = SIDES[s], hip = pt(S.hip, i), kn = pt(S.kn, i), an = pt(S.an, i), heel = pt(S.heel, i), toe = pt(S.toe, i), sh = pt(S.sh, i), el = pt(S.el, i), wr = pt(S.wr, i), idx = pt(S.idx, i);
+      const th = down(hip, kn), sk = down(kn, an), foot = Math.atan2(toe.u - heel.u, toe.f - heel.f) * R2D;
+      A[s].thigh.push(th); A[s].shank.push(sk); A[s].shin.push(-sk);
+      A[s].hip.push(th + lean); A[s].knee.push(th - sk); A[s].ankle.push(foot - sk);
+      A[s].elbow.push(180 - incl(sh, el, wr)); A[s].shoulder.push(down(sh, el) + lean);
+      add(lerp(sh, el, SEGPOS.ua), seg.ua); add(lerp(el, wr, SEGPOS.fa), seg.fa); add(lerp(wr, idx, SEGPOS.hand), seg.hand);
+      add(lerp(hip, kn, SEGPOS.thigh), seg.thigh); add(lerp(kn, an, SEGPOS.shank), seg.shank); add(lerp(heel, toe, SEGPOS.foot), seg.foot);
+    }
+    A.sep.push(A.R.thigh[i] - A.L.thigh[i]);
+    com.f.push(cf); com.u.push(cu); com.x.push(cf / mpp / dir); com.y.push(H - cu / mpp);
+  }
+  com.vf = deriv(com.f, fs); com.vu = deriv(com.u, fs);
+  const ctx = { o, REFS, n, fs, W, H, X, Y, V, mpp, dir, legLen, Hm, near, F, U, pt, A, com, warn, travel, raw };
+  const out = { n, fps: fs, cutoff: fcU, mpp, dir, legLen, near, travel, angles: A, com, X, Y, warnings: warn, metrics: [], steps: [], events: [], cues: [], series: {} };
+  const mode = o.mode;
+  if (mode === "sprint_maxv" || mode === "sprint_accel" || mode === "distance") running(ctx, out);
+  else if (mode === "jump" || mode === "dropjump") jump(ctx, out);
+  else if (mode === "lift") lift(ctx, out);
+  else if (mode === "throw" || mode === "kick") sequence(ctx, out);
+  general(ctx, out);
+  if (o.view !== "side" && /sprint|distance|lift/.test(mode)) warn.push("Running and lifting metrics need a side-on camera (90° to the direction of travel).");
+  if (o.camera === "pan" && /sprint|distance/.test(mode)) warn.push("Panning camera: speed and step length come from the known speed you entered; all angles and timings are still valid.");
+  return out;
+}
+function mergeRef(base, over) { const r = JSON.parse(JSON.stringify(base)); if (over) for (const m in over) for (const k in over[m]) { r[m] = r[m] || {}; r[m][k] = Object.assign({}, r[m][k] || {}, over[m][k]); } return r; }
+function metric(out, key, label, value, unit, extra) { out.metrics.push(Object.assign({ key, label, value, unit }, extra || {})); }
+
+/* ---------- running: contacts, steps, spring-mass ---------- */
+function footLow(c, s, i) { const S = SIDES[s]; const h = c.U(S.heel, i), t = c.U(S.toe, i);
+  const lo = Math.min(h, t), f = Math.abs(h - t) < .02 ? (c.F(S.heel, i) + c.F(S.toe, i)) / 2 : (t < h ? c.F(S.toe, i) : c.F(S.heel, i));
+  return { u: lo, f, toe: t, mid: (c.F(S.heel, i) + c.F(S.toe, i)) / 2 }; }
+function groundLine(c, sides) { const pts = []; for (let i = 0; i < c.n; i++) for (const s of sides) { const p = footLow(c, s, i); if (isNum(p.u) && isNum(p.f)) pts.push(p); }
+  const lowCut = pct(pts.map(p => p.u), .2), low = pts.filter(p => p.u <= lowCut);
+  if (c.o.camera === "pan" || low.length < 6) { const g = median(low.map(p => p.u)); return () => g; }
+  const mf = mean(low.map(p => p.f)), mu = mean(low.map(p => p.u)); let sxy = 0, sxx = 0; for (const p of low) { sxy += (p.f - mf) * (p.u - mu); sxx += (p.f - mf) ** 2; }
+  const b = sxx > 1e-9 ? sxy / sxx : 0; const b2 = Math.abs(b) > .15 ? 0 : b; return f => mu + b2 * (f - mf); }
+function contacts(c, ground, thr) {
+  const res = [], vRef = Math.max(Math.abs(median(c.com.vf)), .5), tight = .02 * c.legLen / .86;
+  for (const s of ["L", "R"]) {
+    const P = [...Array(c.n).keys()].map(i => footLow(c, s, i)), vf = deriv(P.map(p => p.mid), c.fs);
+    const h = P.map(p => p.u - ground(p.f)), ht = P.map(p => p.toe - ground(p.f));
+    const on = [];
+    for (let i = 0; i < c.n; i++) { let ok = isNum(h[i]) && h[i] < thr;
+      if (ok && c.o.camera !== "pan") ok = Math.abs(vf[i]) < Math.max(.35 * vRef, .6);
+      on.push(ok); }
+    for (let k = 0; k < 2; k++) for (let i = 1; i < c.n - 1; i++) if (!on[i] && on[i - 1] && (on[i + 1] || on[Math.min(c.n - 1, i + 2)])) on[i] = true;  // fill 1–2 frame holes
+    for (const [a, b] of runs(on)) { if (b - a + 1 < 2) continue;
+      // refine: touchdown = foot has settled (within 2 cm of this contact's lowest point); toe-off = toe leaves its lowest level
+      const mh = minOf(h.slice(a, b + 1)), mt = minOf(ht.slice(a, b + 1));
+      let td = a; while (td < b && h[td] > mh + tight) td++;
+      let to = b; while (to > td && ht[to] > mt + tight) to--;
+      if (to - td + 1 >= 2) res.push({ side: s, td, to, edge: a === 0 || b === c.n - 1 }); }
+  }
+  return res.sort((p, q) => p.td - q.td);
+}
+function running(c, out) {
+  const { o, A, com, fs, REFS } = c, ref = REFS[o.mode] || {};
+  const ground = groundLine(c, ["L", "R"]), thr = .055 * c.legLen;
+  const manual = Array.isArray(o.events) && o.events.length;
+  const all = manual ? o.events.filter(e => e.side === "L" || e.side === "R").map(e => ({ side: e.side, td: Math.min(e.td, e.to), to: Math.max(e.td, e.to), edge: false })).sort((p, q) => p.td - q.td) : contacts(c, ground, thr);
+  const cs = all.filter(x => !x.edge);
+  out.events = all.map(x => ({ side: x.side, td: x.td, to: x.to, auto: !manual }));
+  out.ground = ground;
+  if (c.fs < 100) c.warn.push(`At ${c.fs} fps each frame is ${(1000 / c.fs).toFixed(0)} ms — contact and flight times are ±1 frame. Slow-motion (240 fps) is strongly recommended.`);
+  if (cs.length < 2) { c.warn.push("Fewer than two complete ground contacts were found. Film more steps, side-on, with the feet visible, or mark contacts manually in the Viewer."); return; }
+  return runningFromEvents(c, out, cs, ref);
+}
+function runningFromEvents(c, out, cs, ref) {
+  const { o, A, com, fs } = c, mass = o.mass || 70, BW = mass * G;
+  ref = ref || (c.REFS[o.mode] || {});
+  const vfFixed = o.camera !== "pan";
+  out.steps = [];
+  for (let k = 0; k < cs.length; k++) {
+    const x = cs[k], nx = cs[k + 1], s = x.side, S = SIDES[s], other = s === "L" ? "R" : "L";
+    const tc = (x.to - x.td + 1) / fs;
+    const tdPt = footLow(c, s, x.td);
+    const tdd = tdPt.f - com.f[x.td];
+    let kneeMax = -Infinity; for (let i = x.td; i <= x.to; i++) kneeMax = Math.max(kneeMax, A[s].knee[i]);
+    const st = { side: s, td: x.td, to: x.to, tc, tdd, kneeTD: A[s].knee[x.td], kneeMax, kneeYield: kneeMax - A[s].knee[x.td], kneeTO: A[s].knee[x.to],
+      hipTO: A[s].hip[x.to], shinTD: A[s].shin[x.td], trunkTD: A.trunk[x.td], trunkTO: A.trunk[x.to],
+      sepTD: Math.abs(A[other].thigh[x.td] - A[s].thigh[x.td]), sepTO: Math.abs(A[other].thigh[x.to] - A[s].thigh[x.to]),
+      trunkShin: A.trunk[x.td] - A[s].shin[x.td] };
+    // foot speed relative to CoM and thigh angular velocity just before touchdown (retraction)
+    // measured over the last ~12 ms before contact (window ends the frame before touchdown)
+    const w = Math.max(1, Math.round(fs * .012)), i1 = Math.max(1, x.td - 1), i0 = Math.max(0, i1 - w); const ff = j => footLow(c, s, j).mid;
+    st.footBack = -((ff(i1) - com.f[i1]) - (ff(i0) - com.f[i0])) * fs / Math.max(1, i1 - i0);
+    st.thighW = (A[s].thigh[i1] - A[s].thigh[i0]) * fs / Math.max(1, i1 - i0);
+    if (nx && nx.side !== s && nx.td > x.to) {
+      st.tf = (nx.td - x.to - 1) / fs; st.tstep = (nx.td - x.td) / fs; st.sf = 1 / st.tstep;
+      if (vfFixed) st.sl = Math.abs(footLow(c, nx.side, nx.td).f - tdPt.f);
+      st.v = vfFixed ? mean(com.vf.slice(x.td, nx.td + 1)) : (o.speed || NaN);
+      if (!vfFixed && st.v) st.sl = st.v * st.tstep;
+      let hi = -Infinity, lo = Infinity; for (let i = x.td; i <= nx.td; i++) { hi = Math.max(hi, com.u[i]); lo = Math.min(lo, com.u[i]); } st.osc = hi - lo;
+      st.fAvg = st.tstep / tc;                                // mean vertical force in stance (× BW): impulse balance over a step
+      Object.assign(st, springMass(mass, st.v, tc, st.tf, LEG_L0 * c.Hm));
+    }
+    out.steps.push(st);
+  }
+  const S = out.steps, by = (k, side) => mean(S.filter(x => !side || x.side === side).map(x => x[k]));
+  const addM = (key, label, unit, refKey, fmt, sym) => { const v = by(key), L = by(key, "L"), R = by(key, "R");
+    metric(out, key, label, v, unit, { L, R, sym: sym ? symIdx(L, R) : NaN, ref: ref[refKey || key], status: grade(v, ref[refKey || key]), dp: fmt }); };
+  addM("v", "Speed", "m/s", null, 2); addM("tc", "Ground contact time", "s", null, 3, true); addM("tf", "Flight time", "s", null, 3, true);
+  addM("sf", "Step frequency", "Hz", null, 2); addM("sl", "Step length", "m", null, 2, true);
+  if (o.mode === "distance") { const cad = by("sf") * 60; metric(out, "cadence", "Cadence", cad, "spm", { ref: ref.cadence, status: grade(cad, ref.cadence), dp: 0 });
+    const vr = by("osc") / by("sl") * 100; metric(out, "vratio", "Vertical ratio (oscillation ÷ step length)", vr, "%", { ref: ref.vratio, status: grade(vr, ref.vratio), dp: 1 });
+    const df = by("tc") / (2 * by("tstep")) * 100; metric(out, "duty", "Duty factor (stance share of stride)", df, "%", { dp: 0 }); }
+  addM("tdd", "Touchdown distance (foot ahead of CoM)", "m", null, 2, true);
+  addM("shinTD", "Shin forward lean at touchdown", "°", null, 0); addM("kneeTD", "Knee bend at touchdown", "°", null, 0);
+  addM("kneeYield", "Knee yield in stance (extra bend after touchdown)", "°", null, 0, true);
+  addM("hipTO", "Hip angle at toe-off (− = extension)", "°", null, 0); addM("trunkTD", "Trunk lean at touchdown", "°", null, 0); addM("trunkTO", "Trunk lean at toe-off", "°", null, 0);
+  addM("sepTD", "Thigh separation at touchdown", "°", null, 0); addM("sepTO", "Thigh separation at toe-off", "°", null, 0);
+  if (o.mode === "sprint_accel") addM("trunkShin", "Trunk minus shin angle at touchdown (0 = parallel)", "°", null, 0);
+  addM("footBack", "Foot backward speed vs CoM just before touchdown", "m/s", null, 2); addM("thighW", "Thigh angular velocity at touchdown (− = retracting)", "°/s", null, 0);
+  addM("osc", "CoM vertical oscillation", "m", "comOsc", 3);
+  addM("fAvg", "Mean vertical force in stance (impulse balance)", "× BW", null, 2); addM("fmaxBW", "Peak vertical force (spring-mass estimate)", "× BW", null, 2);
+  addM("kvert", "Vertical stiffness", "kN/m", null, 1); addM("kleg", "Leg stiffness", "kN/m", null, 1);
+  if (o.mode === "distance") { const t = out.metrics.find(m => m.key === "tc"); if (t) { t.ref = ref.tcSym; } }
+  cuesRunning(c, out);
+}
+function springMass(m, v, tc, tf, L) { // Morin et al. 2005
+  if (!(m > 0 && tc > 0 && tf >= 0)) return {};
+  const Fmax = m * G * Math.PI / 2 * (tf / tc + 1), dy = Fmax * tc * tc / (m * Math.PI ** 2) + G * tc * tc / 8;
+  const r = { fmaxBW: Fmax / (m * G), dyc: dy, kvert: Fmax / dy / 1000 };
+  if (v > 0 && L > v * tc / 2) { const dL = L - Math.sqrt(L * L - (v * tc / 2) ** 2) + dy; r.kleg = Fmax / dL / 1000; }
+  return r;
+}
+
+/* ---------- jumps ---------- */
+function jump(c, out) {
+  const { o, A, com, fs, REFS } = c, n = c.n, mass = o.mass || 70;
+  const lows = i => Math.max(footLow(c, "L", i).u, footLow(c, "R", i).u);   // higher of the two feet = both off ground when above thr
+  const thr = .035 * c.legLen / .86 + .01;
+  let ground;
+  if (o.mode === "dropjump") ground = pct([...Array(n).keys()].map(i => Math.min(footLow(c, "L", i).u, footLow(c, "R", i).u)), .05);
+  else ground = median([...Array(Math.max(5, n * .12 | 0)).keys()].map(i => Math.min(footLow(c, "L", i).u, footLow(c, "R", i).u)));
+  const air = [...Array(n).keys()].map(i => lows(i) - ground > thr && Math.min(footLow(c, "L", i).u, footLow(c, "R", i).u) - ground > thr * .6);
+  const tight = .012, lowBoth = i => Math.min(footLow(c, "L", i).u, footLow(c, "R", i).u) - ground;
+  let flights = runs(air).filter(([a, b]) => a > 0 && b < n - 1 && b - a >= 2).map(([a, b]) => {   // refine to the moment feet leave / return to floor level
+    while (a > 1 && lowBoth(a - 1) > tight) a--; while (b < n - 2 && lowBoth(b + 1) > tight) b++; return [a, b]; });
+  out.events = flights.map(([a, b]) => ({ side: "B", td: b + 1, to: a, auto: true }));
+  if (!flights.length) { c.warn.push("No flight phase found. Keep the feet and floor in view for the whole jump."); return; }
+  if (o.mode === "dropjump") {
+    // contact = ground run immediately before the main flight
+    const [fa, fb] = flights.reduce((p, q) => (q[1] - q[0] > p[1] - p[0] ? q : p));
+    let cb = fa - 1, ca = cb; while (ca > 0 && !air[ca - 1]) ca--;
+    const tc = (cb - ca + 1) / fs, tf = (fb - fa + 1) / fs, h = G * tf * tf / 8;
+    metric(out, "tc", "Ground contact time", tc, "s", { dp: 3 }); metric(out, "tf", "Flight time", tf, "s", { dp: 3 });
+    metric(out, "h", "Jump height (flight time)", h * 100, "cm", { dp: 1 }); metric(out, "rsi", "Reactive strength index (height ÷ contact)", h / tc, "m/s", { dp: 2 });
+    let km = -Infinity; for (let i = ca; i <= cb; i++) km = Math.max(km, (A.L.knee[i] + A.R.knee[i]) / 2);
+    metric(out, "kneeMax", "Max knee bend in contact", km, "°", { dp: 0 });
+    out.jump = { contact: [ca, cb], flight: [fa, fb] };
+    if (tc > .25) out.cues.push({ s: "warn", t: "Contact over 0.25 s — this is a 'slow' drop jump. Cue: 'floor is hot', drop from a lower box." , d: ["Pogo hops", "Lower box drop jumps (20–30 cm)", "Hurdle hops"] });
+  } else {
+    const [fa, fb] = flights.reduce((p, q) => (q[1] - q[0] > p[1] - p[0] ? q : p));
+    const tf = (fb - fa + 1) / fs, h = G * tf * tf / 8;
+    const stand = median(com.u.slice(0, Math.max(5, n * .12 | 0)));
+    let bottom = 0, bu = Infinity; for (let i = 0; i < fa; i++) if (com.u[i] < bu) { bu = com.u[i]; bottom = i; }
+    let onset = bottom; while (onset > 0 && com.u[onset - 1] < stand - .01) onset--;
+    const ttt = (fa - onset) / fs, depth = stand - bu, peak = maxOf(com.u.slice(fa, fb + 1)) - com.u[fa];
+    metric(out, "h", "Jump height (flight time)", h * 100, "cm", { dp: 1 });
+    metric(out, "hcom", "CoM rise after take-off (video check)", peak * 100, "cm", { dp: 1 });
+    metric(out, "tf", "Flight time", tf, "s", { dp: 3 });
+    metric(out, "depth", "Countermovement depth (CoM)", depth * 100, "cm", { dp: 1 });
+    metric(out, "ttt", "Time to take-off", ttt, "s", { dp: 3 });
+    metric(out, "tprop", "Propulsive phase time", (fa - bottom) / fs, "s", { dp: 3 });
+    metric(out, "rsimod", "RSI-modified (height ÷ time to take-off)", h / ttt, "m/s", { dp: 2 });
+    metric(out, "v0", "Take-off velocity", G * tf / 2, "m/s", { dp: 2 });
+    if (mass) metric(out, "ppo", "Peak power (Sayers equation)", 60.7 * h * 100 + 45.3 * mass - 2055, "W", { dp: 0 });
+    metric(out, "kneeBot", "Knee bend at bottom", (A.L.knee[bottom] + A.R.knee[bottom]) / 2, "°", { dp: 0 });
+    metric(out, "hipBot", "Hip bend at bottom", (A.L.hip[bottom] + A.R.hip[bottom]) / 2, "°", { dp: 0 });
+    metric(out, "trunkBot", "Trunk lean at bottom", A.trunk[bottom], "°", { dp: 0 });
+    let land = Math.min(n - 1, fb + 1), km = -Infinity; for (let i = land; i < Math.min(n, land + fs * .5); i++) km = Math.max(km, (A.L.knee[i] + A.R.knee[i]) / 2);
+    metric(out, "kneeLand", "Max knee bend on landing", km, "°", { dp: 0 });
+    out.jump = { onset, bottom, flight: [fa, fb], stand };
+    if (Math.abs(peak - h) / Math.max(h, .01) > .35) c.warn.push("Flight-time height and video CoM rise disagree by >35% — check the frame rate setting and that the feet are visible.");
+  }
+  if (o.view === "front" || o.view === "back") {
+    const ratio = i => Math.abs(c.X[25][i] - c.X[26][i]) / Math.max(1, Math.abs(c.X[27][i] - c.X[28][i]));
+    const idx = out.jump.bottom ?? out.jump.contact?.[0]; const fb = out.jump.flight[1];
+    const r1 = isNum(idx) ? ratio(idx) : NaN; let r2 = Infinity; for (let i = fb + 1; i < Math.min(n, fb + 1 + fs * .4); i++) r2 = Math.min(r2, ratio(i));
+    const ref = c.REFS.jump.kvr;
+    metric(out, "kvr", "Knee/ankle width ratio at bottom", r1, "", { dp: 2, ref, status: grade(r1, ref) });
+    metric(out, "kvrLand", "Lowest knee/ankle width ratio on landing", r2, "", { dp: 2, ref, status: grade(r2, ref) });
+    if (r2 < ref.lo) out.cues.push({ s: "warn", t: "Knees move inwards on landing (dynamic valgus indicator). Screen properly before loading plyometrics.", d: ["Banded squats and landings", "Single-leg landing holds", "Lateral band walks", "Hip abductor / external rotator strength"] });
+  } else c.warn.push("Film from the front to also check knee alignment (valgus).");
+}
+
+/* ---------- lifting (VBT from video) ---------- */
+function lift(c, out) {
+  const { o, A, com, fs, REFS } = c, n = c.n;
+  const track = o.liftTrack === "bar" ? i => (c.U(15, i) + c.U(16, i)) / 2 : i => (c.U(23, i) + c.U(24, i)) / 2;
+  const trackF = o.liftTrack === "bar" ? i => (c.F(15, i) + c.F(16, i)) / 2 : i => (c.F(23, i) + c.F(24, i)) / 2;
+  const s = [...Array(n).keys()].map(track), v = deriv(s, fs), win = Math.max(2, Math.round(fs * .35));
+  const mins = [];
+  for (let i = 1; i < n - 1; i++) { let isMin = true; for (let k = Math.max(0, i - win); k <= Math.min(n - 1, i + win); k++) if (s[k] < s[i]) { isMin = false; break; }
+    if (!isMin) continue; const before = maxOf(s.slice(Math.max(0, i - fs * 3), i + 1)), after = maxOf(s.slice(i, Math.min(n, i + fs * 3)));
+    if (Math.min(before, after) - s[i] > .08 && (!mins.length || i - mins[mins.length - 1] > win)) mins.push(i); }
+  if (!mins.length) { c.warn.push("No repetitions found (need at least 8 cm of up-and-down movement). Film side-on with the whole body in view."); return; }
+  const reps = [];
+  for (const b of mins) {
+    let e = b; while (e < n - 1 && v[e + 1] > .03) e++;
+    let b0 = b; while (b0 < e && v[b0] < .03) b0++;
+    let a = b; while (a > 0 && v[a - 1] < -.03) a--;
+    const rom = s[e] - s[b], tcon = (e - b0 + 1) / fs; if (tcon <= 0) continue;
+    let fmin = Infinity, fmax = -Infinity; for (let i = b; i <= e; i++) { const f = trackF(i); fmin = Math.min(fmin, f); fmax = Math.max(fmax, f); }
+    const depth = ((c.U(25, b) + c.U(26, b)) / 2) - ((c.U(23, b) + c.U(24, b)) / 2);
+    reps.push({ bottom: b, top: e, start: a, mcv: rom / tcon, pcv: maxOf(v.slice(b, e + 1)), rom, tcon, tecc: (b - a) / fs, sway: fmax - fmin,
+      depth, trunk: A.trunk[b], shin: (A.L.shin[b] + A.R.shin[b]) / 2, knee: (A.L.knee[b] + A.R.knee[b]) / 2, hip: (A.L.hip[b] + A.R.hip[b]) / 2 });
+  }
+  out.reps = reps; out.events = reps.map(r => ({ side: "B", td: r.bottom, to: r.top, auto: true }));
+  const best = maxOf(reps.map(r => r.mcv)), last = reps[reps.length - 1].mcv, vloss = (best - last) / best * 100;
+  metric(out, "reps", "Repetitions found", reps.length, "", { dp: 0 });
+  metric(out, "mcvBest", `Best mean concentric velocity (${o.liftTrack === "bar" ? "hands/bar" : "hip"})`, best, "m/s", { dp: 2 });
+  metric(out, "mcv", "Average mean concentric velocity", mean(reps.map(r => r.mcv)), "m/s", { dp: 2 });
+  metric(out, "pcv", "Average peak concentric velocity", mean(reps.map(r => r.pcv)), "m/s", { dp: 2 });
+  metric(out, "vloss", "Velocity loss (best → last rep)", vloss, "%", { dp: 0, ref: REFS.lift.vloss, status: grade(vloss, REFS.lift.vloss) });
+  metric(out, "rom", "Range of motion (tracked point)", mean(reps.map(r => r.rom)) * 100, "cm", { dp: 0 });
+  metric(out, "depth", "Hip below knee at bottom (+ = below parallel)", mean(reps.map(r => r.depth)) * 100, "cm", { dp: 0 });
+  metric(out, "trunk", "Trunk lean at bottom", mean(reps.map(r => r.trunk)), "°", { dp: 0 });
+  metric(out, "shin", "Shin forward lean at bottom", mean(reps.map(r => r.shin)), "°", { dp: 0 });
+  metric(out, "sway", "Horizontal sway of tracked point", mean(reps.map(r => r.sway)) * 100, "cm", { dp: 1 });
+  metric(out, "tecc", "Eccentric time", mean(reps.map(r => r.tecc)), "s", { dp: 2 });
+  if (vloss > REFS.lift.vloss.hi) out.cues.push({ s: "warn", t: `Velocity dropped ${vloss.toFixed(0)}% — past the ${REFS.lift.vloss.hi}% cut-off. End the set here for speed/power work.`, d: [] });
+  const ts = mean(reps.map(r => r.trunk - r.shin));
+  if (isNum(ts) && ts > 15) out.cues.push({ s: "info", t: `Trunk leans ${ts.toFixed(0)}° more than the shin at the bottom — hip-dominant pattern. Fine for low-bar/hinge; for a quad-focused squat cue 'chest up, knees forward'.`, d: ["Heel-raised goblet squat", "Tempo front squat", "Ankle dorsiflexion mobility"] });
+  if (mean(reps.map(r => r.sway)) > .08) out.cues.push({ s: "warn", t: "Tracked point drifts more than 8 cm forward/back — check balance over mid-foot.", d: ["Pause squats", "Tempo eccentrics"] });
+}
+
+/* ---------- throws, strikes and kicks: kinematic sequence (3D world landmarks) ---------- */
+function sequence(c, out) {
+  const { o, fs, n, raw } = c, s = o.action === "L" ? "L" : "R", S = SIDES[s];
+  const has = raw.frames.filter(f => f && f.wl).length > n * .6;
+  if (!has) { c.warn.push("3D landmarks are missing — kinematic sequence needs MediaPipe world landmarks."); return; }
+  const W = j => ({ x: smooth(raw.frames.map(f => f && f.wl ? f.wl[j][0] : NaN), Math.min(16, fs * .4), fs), y: smooth(raw.frames.map(f => f && f.wl ? f.wl[j][1] : NaN), Math.min(16, fs * .4), fs), z: smooth(raw.frames.map(f => f && f.wl ? f.wl[j][2] : NaN), Math.min(16, fs * .4), fs) });
+  const P = {}; for (const j of [11, 12, 23, 24, S.el, S.wr, S.idx, S.kn, S.an, S.heel, S.toe]) P[j] = W(j);
+  const yaw = (a, b) => unwrapDeg([...Array(n).keys()].map(i => Math.atan2(P[b].z[i] - P[a].z[i], P[b].x[i] - P[a].x[i]) * R2D));
+  const segW = (a, b) => [...Array(n).keys()].map(i => { if (i === 0 || i === n - 1) return NaN;
+    const v1 = [P[b].x[i - 1] - P[a].x[i - 1], P[b].y[i - 1] - P[a].y[i - 1], P[b].z[i - 1] - P[a].z[i - 1]], v2 = [P[b].x[i + 1] - P[a].x[i + 1], P[b].y[i + 1] - P[a].y[i + 1], P[b].z[i + 1] - P[a].z[i + 1]];
+    const d = (v1[0] * v2[0] + v1[1] * v2[1] + v1[2] * v2[2]) / (Math.hypot(...v1) * Math.hypot(...v2)); return Math.acos(Math.max(-1, Math.min(1, d))) * R2D * fs / 2; });
+  const pel = yaw(23, 24), tr = yaw(11, 12);
+  const segs = [["Pelvis", deriv(pel, fs).map(Math.abs)], ["Trunk", deriv(tr, fs).map(Math.abs)]];
+  if (o.mode === "throw") segs.push(["Upper arm", segW(S.sh, S.el)], ["Forearm", segW(S.el, S.wr)], ["Hand", segW(S.wr, S.idx)]);
+  else segs.push(["Thigh", segW(S.hip, S.kn)], ["Shank", segW(S.kn, S.an)], ["Foot", segW(S.heel, S.toe)]);
+  const dist = segs[segs.length - 1][1]; let pk = 0; for (let i = 0; i < n; i++) if (isNum(dist[i]) && (!isNum(dist[pk]) || dist[i] > dist[pk])) pk = i;
+  const a = Math.max(0, pk - Math.round(fs * .6)), b = Math.min(n - 1, pk + Math.round(fs * .15));
+  const peaks = segs.map(([name, w]) => { let m = a; for (let i = a; i <= b; i++) if (isNum(w[i]) && (!isNum(w[m]) || w[i] > w[m])) m = i; return { name, i: m, w: w[m], series: w }; });
+  out.sequence = peaks; out.series.seq = peaks.map(p => ({ name: p.name, y: p.series }));
+  let ordered = true, rising = true; for (let k = 1; k < peaks.length; k++) { if (peaks[k].i < peaks[k - 1].i) ordered = false; if (peaks[k].w < peaks[k - 1].w * .9) rising = false; }
+  peaks.forEach((p, k) => metric(out, "pk" + k, `${p.name} peak angular velocity`, p.w, "°/s", { dp: 0, extra: k ? `${((p.i - peaks[k - 1].i) / fs * 1000).toFixed(0)} ms after ${peaks[k - 1].name.toLowerCase()}` : "" }));
+  let sep = 0; const off = tr[a] - pel[a]; for (let i = a; i <= pk; i++) sep = Math.max(sep, Math.abs(tr[i] - pel[i] - off));
+  metric(out, "xfactor", "Max pelvis–trunk separation (X-factor stretch)", sep, "°", { dp: 0 });
+  metric(out, "order", "Proximal-to-distal timing", ordered ? 1 : 0, "", { text: ordered ? "In order ✓" : "Out of order", status: ordered ? "ok" : "warn" });
+  out.events = peaks.map(p => ({ side: "B", td: p.i, to: p.i, auto: true, label: p.name }));
+  if (!ordered) out.cues.push({ s: "warn", t: "Segments don't peak in order (proximal → distal). Energy leaks when an outer segment fires before the one inside it.", d: o.mode === "throw" ? ["Med-ball rotational throws (hips lead)", "Step-behind throws", "Pause-at-foot-plant drills"] : ["Hip-lead swing drills", "Step-and-kick progression", "Resisted hip-flexion swings"] });
+  if (!rising) out.cues.push({ s: "info", t: "Peak speeds don't build outwards segment to segment — look for a 'braking' link (lead leg block, trunk deceleration).", d: [] });
+  c.warn.push("Rotation comes from the pose model's 3D estimate — compare trends for the same athlete and camera position, not single numbers.");
+}
+
+/* ---------- general joint summary + symmetry ---------- */
+function general(c, out) {
+  const { A, fs } = c, rows = [];
+  for (const k of ["hip", "knee", "ankle", "shoulder", "elbow"]) for (const s of ["L", "R"]) { const a = A[s][k], w = deriv(a, fs).map(Math.abs);
+    rows.push({ joint: k, side: s, min: minOf(a), max: maxOf(a), rom: maxOf(a) - minOf(a), wmax: maxOf(w) }); }
+  out.joints = rows;
+  for (const k of ["hip", "knee", "elbow"]) { const l = rows.find(r => r.joint === k && r.side === "L"), r = rows.find(r => r.joint === k && r.side === "R");
+    const si = symIdx(l.rom, r.rom), ref = c.REFS.general.sym; out.jointSym = out.jointSym || {}; out.jointSym[k] = si;
+    if (c.o.mode === "any") metric(out, "sym_" + k, `${k[0].toUpperCase() + k.slice(1)} range L ${l.rom.toFixed(0)}° / R ${r.rom.toFixed(0)}°  — difference`, si, "%", { dp: 0, ref, status: grade(si, ref) }); }
+  out.metrics.push({ key: "trunkRange", label: "Trunk lean range", value: maxOf(A.trunk) - minOf(A.trunk), unit: "°", dp: 0, minor: true });
+}
+
+/* ---------- coaching cues (running) ---------- */
+function cuesRunning(c, out) {
+  const m = k => (out.metrics.find(x => x.key === k) || {}), mode = c.o.mode, cues = out.cues;
+  const push = (s, t, d) => cues.push({ s, t, d: d || [] });
+  const tdd = m("tdd"), ky = m("kneeYield"), tc = m("tc"), shin = m("shinTD"), tr = m("trunkTO"), sep = m("sepTO"), osc = m("osc"), cad = m("cadence"), ktd = m("kneeTD"), ts = m("trunkShin");
+  if (mode === "sprint_maxv") {
+    if (tdd.status === "warn" || tdd.status === "bad") push(tdd.status, `Foot lands ${(tdd.value * 100).toFixed(0)} cm ahead of the centre of mass — braking every step. Cue: 'step down under the hips', 'cycle, don't reach'.`, ["Wicket runs (spacing to current step length)", "A-skip → A-run", "Straight-leg bounds with active pawback", "Fast-leg drills"]);
+    if (ky.status === "warn" || ky.status === "bad") push(ky.status, `Knee bends ${ky.value.toFixed(0)}° after touchdown — the leg is soft on contact, so contact gets longer. Build stiffness.`, ["Pogo jumps (stiff ankles)", "Hurdle hops", "Isometric mid-thigh / quarter-squat holds", "Heavy calf raises + soleus work"]);
+    if (tc.status === "warn" || tc.status === "bad") push(tc.status, `Contact ${(tc.value * 1000).toFixed(0)} ms is long for top speed. Shorter contact needs more force in less time (see Reverse-engineer).`, ["Drop jumps from a low box (RSI focus)", "Max-velocity flys with full recovery", "Max-strength block for force reserve"]);
+    if (shin.status === "bad" && shin.value > shin.ref.hi) push("warn", "Shin leans well forward at touchdown at top speed — foot may be striking late/behind. Check that the athlete isn't still accelerating in this clip.", []);
+    const ft = m("thighW"); if (isNum(ft.value) && ft.value > 0) push("warn", "Thigh is still swinging forward at touchdown (no retraction). Cue: 'pull the foot back down' just before contact.", ["Ankle-pop scissors", "Wicket runs", "Straight-leg bounds"]);
+  }
+  if (mode === "sprint_accel") {
+    if (tdd.status === "warn" || tdd.status === "bad") push(tdd.status, `Foot lands ${(tdd.value * 100).toFixed(0)} cm in front of the centre of mass in early acceleration. Cue: 'push the ground back', 'land under/behind the hips'.`, ["Wall drill (marching → switches)", "Heavy sled pushes/pulls (>50% BM for speed-strength)", "Falling starts", "Hill sprints 10–20 m"]);
+    if (shin.status === "warn" || shin.status === "bad") push(shin.status, `Shin is fairly upright at touchdown (${shin.value.toFixed(0)}°). Early steps want a forward-leaning shin so force points backwards.`, ["Wall drill", "Resisted marches", "Sled sprints"]);
+    if (tr.status === "warn" || tr.status === "bad") push(tr.status, `Trunk is upright at toe-off (${tr.value.toFixed(0)}°) — popping up early. Cue: 'stay low, push long'.`, ["Push-up starts", "Sled sprints", "Med-ball forward throws into sprint"]);
+    if (sep.status === "warn" || sep.status === "bad") push(sep.status, `Thigh separation at toe-off is ${sep.value.toFixed(0)}° — drive the swing knee forward harder as the back leg pushes.`, ["A-march / A-skip with full split", "Single-leg bounds", "Hip flexor strength (banded knee drives)"]);
+    if (ts.status === "warn" || ts.status === "bad") push("info", `Trunk and shin are ${Math.abs(ts.value).toFixed(0)}° from parallel at touchdown.`, []);
+  }
+  if (mode === "distance") {
+    if (cad.status === "warn" || cad.status === "bad") push(cad.status, `Cadence ${cad.value.toFixed(0)} steps/min. For overstriders a 5–10% cadence increase usually reduces braking and loading.`, ["Metronome runs (+5%)", "Quick-feet strides"]);
+    if (tdd.status === "warn" || tdd.status === "bad") push(tdd.status, `Overstriding: foot lands ${(tdd.value * 100).toFixed(0)} cm ahead of the CoM.`, ["Cadence +5%", "Hill strides", "A-skips"]);
+    if (osc.status === "warn" || osc.status === "bad") push(osc.status, `Bouncing ${(osc.value * 100).toFixed(1)} cm per step — energy going up instead of forward. Cue: 'run tall, quiet feet, push back'.`, ["Strides focusing on 'level head'", "Plyometric stiffness work (pogos)"]);
+    if (ktd.status === "warn" && ktd.value < ktd.ref.lo) push("warn", "Very straight knee at touchdown — harsh landing.", ["Cadence +5%", "Barefoot drills on grass (gradual)"]);
+  }
+  const t = m("tc"); if (isNum(t.sym) && t.sym > 8) push("warn", `Left/right contact time differs by ${t.sym.toFixed(0)}% — screen both legs (strength, ROM, injury history) before progressing load.`, ["Single-leg hops for distance/RSI L vs R", "Single-leg calf raise endurance"]);
+  if (!cues.length) push("ok", "No technical red flags against the current reference bands. Track these numbers over time to see trends.");
+}
+
+/* ---------- reverse engineering (physics) ---------- */
+/* Sprint: target speed → step length/frequency options → contact time and force needed. */
+function reverseSprint(cur, target) {
+  const v = target.v, m = cur.mass || 70, out = [], Lc = cur.v * cur.tc;   // contact length (distance CoM travels in stance) kept as now
+  const options = [
+    { name: "Keep step frequency, lengthen steps", sf: cur.sf, sl: v / cur.sf },
+    { name: "Keep step length, quicken steps", sl: cur.sl, sf: v / cur.sl },
+    { name: "Share it (both up equally)", sf: cur.sf * Math.sqrt(v / cur.v), sl: cur.sl * Math.sqrt(v / cur.v) }
+  ];
+  for (const op of options) {
+    const tstep = 1 / op.sf, tc = Lc / v, tf = tstep - tc;
+    const sm = tf > 0 ? springMass(m, v, tc, tf, LEG_L0 * (cur.height || 175) / 100) : {};
+    out.push(Object.assign(op, { tstep, tc, tf, possible: tf > 0, fAvg: tstep / tc, fmaxBW: sm.fmaxBW, kleg: sm.kleg, kvert: sm.kvert, contactLen: Lc,
+      dSL: (op.sl / cur.sl - 1) * 100, dSF: (op.sf / cur.sf - 1) * 100, dTc: (tc / cur.tc - 1) * 100, dF: ((tstep / tc) / (cur.fAvg || (1 / cur.sf) / cur.tc) - 1) * 100 }));
+  }
+  return out;
+}
+/* Jump: target height → take-off velocity → impulse → mean net force over current propulsion time. */
+function reverseJump(cur, targetCm) {
+  const h = targetCm / 100, v0 = Math.sqrt(2 * G * h), m = cur.mass || 70, tp = cur.tprop || .25;
+  const imp = m * v0, Fnet = imp / tp, Fmean = Fnet + m * G;
+  const vNow = Math.sqrt(2 * G * (cur.h || 0) / 100);
+  return { v0, impulse: imp, impulseNow: m * vNow, dImpulse: (v0 / vNow - 1) * 100, Fmean, FmeanBW: Fmean / (m * G), tf: 2 * v0 / G,
+    power: 60.7 * targetCm + 45.3 * m - 2055, tpSame: tp, tpIfForceSame: vNow > 0 ? imp / (m * vNow / tp) : NaN, FmeanNowBW: (m * vNow / tp + m * G) / (m * G) };
+}
+/* Running pace: target race time over a distance → speed → cadence or step length needed. */
+function reversePace(cur, distM, timeS) {
+  const v = distM / timeS; return { v, slAtCad: v / (cur.sf || 3), cadAtSl: v / (cur.sl || 1.5) * 60, pacePerKm: 1000 / v };
+}
+
+const API = { analyse, REF, grade, springMass, reverseSprint, reverseJump, reversePace, lowpass, fillGaps, SIDES, symIdx, mean, median };
+if (typeof module !== "undefined" && module.exports) module.exports = API; else root.BIO = API;
+})(typeof self !== "undefined" ? self : this);
