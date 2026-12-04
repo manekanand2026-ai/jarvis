@@ -71,3 +71,7 @@ Video biomechanics on the phone. Open from the "Biomech Lab →" link in the Jar
 ### Biomech Lab v1.2 (4 Dec 2026)
 - Fix: option boxes (exercise, load, action side, known speed) now only appear for the movement they belong to.
 - New: Sprint force–velocity profile from split times (Samozino et al. field method) in the Reverse tab: Vmax, τ, F0, V0, Pmax, RFmax, DRF, fit check, F–v/power chart, save to history, and reverse-engineering of a target time (force route, speed route, both) with which lever matters more.
+
+### Biomech Lab v1.3 (4 Dec 2026)
+- Fix: with other people in the video, Jarvis no longer jumps to them. Detects up to 5 people per frame and runs a multi-person tracker (each person keeps an identity with a predicted path); only the chosen athlete is analysed. Frames where the athlete is hidden are left out rather than switched.
+- New "👤 Pick the athlete" under the video preview: tap the athlete at the start frame (default = tallest person). The report says how many frames had other people and how many the athlete was hidden.

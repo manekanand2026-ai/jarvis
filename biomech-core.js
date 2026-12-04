@@ -560,6 +560,52 @@ function reverseFV(fv, distance, targetReal, actualReal) {
     sensitivity: { f10: simTime(fv.F0 * 1.1, fv.V0, m, distance) - now, v10: simTime(fv.F0, fv.V0 * 1.1, m, distance) - now } };
 }
 
-const API = { sprintFV, simTime, reverseFV, timeAt, analyse, REF, EX, ZONES, zoneOf, pct1rm, lvProfile, grade, springMass, reverseSprint, reverseJump, reversePace, lowpass, fillGaps, SIDES, symIdx, mean, median };
+
+/* ---------- multi-person: pick and follow one athlete ---------- */
+/* box(): body box from visible landmarks (normalised coords; ar = width / height of the video). */
+function box(lm, ar = 1) { const v = lm.filter(q => (q.visibility ?? q[2] ?? 1) > .3).map(q => Array.isArray(q) ? q : [q.x, q.y]);
+  const pts = v.length >= 6 ? v : lm.map(q => Array.isArray(q) ? q : [q.x, q.y]);
+  const xs = pts.map(q => q[0]), ys = pts.map(q => q[1]), g = j => Array.isArray(lm[j]) ? lm[j] : [lm[j].x, lm[j].y];
+  const hip = [(g(23)[0] + g(24)[0]) / 2, (g(23)[1] + g(24)[1]) / 2];
+  return { cx: hip[0], cy: hip[1], x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys), h: Math.max(.02, Math.max(...ys) - Math.min(...ys)), ar }; }
+/* Choose the pose in `list` that continues `target` ({cx, cy, h}). Distance is in body heights (x scaled by aspect ratio).
+   Returns { i, cost } or { i: -1 } when nobody is close enough — better a missing frame than a different person. */
+function pickPerson(list, target, gap = 0, ar = 1) {
+  let best = { i: -1, cost: Infinity };
+  list.forEach((lm, i) => { const b = box(lm, ar), dx = (b.cx - target.cx) * ar, dy = b.cy - target.cy;
+    const cost = Math.hypot(dx, dy) / target.h + .7 * Math.abs(Math.log(b.h / target.h));
+    if (cost < best.cost) best = { i, cost, b }; });
+  const limit = Math.min(.6 + .12 * gap, 1.6);
+  return best.cost <= limit ? best : { i: -1, cost: best.cost };
+}
+/* Default athlete when the coach doesn't tap: the tallest person in frame (usually closest to the camera). */
+function largestPerson(list, ar = 1) { let bi = -1, bh = 0; list.forEach((lm, i) => { const b = box(lm, ar); if (b.h > bh) { bh = b.h; bi = i; } }); return bi; }
+/* Which person contains / is nearest to a tap at (x, y) normalised. */
+function personAt(list, x, y, ar = 1) { let bi = -1, bd = Infinity; list.forEach((lm, i) => { const b = box(lm, ar);
+  const inside = x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1, d = inside ? 0 : Math.hypot((x - b.cx) * ar, y - b.cy); if (d < bd) { bd = d; bi = i; } }); return bi; }
+
+/* Multi-person tracker: every person keeps an identity (position + velocity prediction), detections are assigned greedily by cost,
+   so a passer-by keeps their own track and cannot take over the athlete's. step() returns the detection index of the athlete or -1. */
+function Tracker(ar = 1) { this.ar = ar; this.tracks = []; this.next = 1; this.target = null; }
+Tracker.prototype.cost = function (t, b) { const g = t.gap + 1, px = t.b.cx + t.v.x * g, py = t.b.cy + t.v.y * g;
+  return Math.hypot((b.cx - px) * this.ar, b.cy - py) / t.b.h + .7 * Math.abs(Math.log(b.h / t.b.h)); };
+Tracker.prototype.step = function (list) {
+  const dets = list.map(lm => box(lm, this.ar)), pairs = [];
+  this.tracks.forEach((t, ti) => dets.forEach((b, di) => { const c = this.cost(t, b); if (c <= Math.min(.6 + .12 * t.gap, 1.6)) pairs.push([c, ti, di]); }));
+  pairs.sort((a, b) => a[0] - b[0]); const usedT = new Set(), usedD = new Set();
+  for (const [c, ti, di] of pairs) { if (usedT.has(ti) || usedD.has(di)) continue; usedT.add(ti); usedD.add(di);
+    const t = this.tracks[ti], b = dets[di], g = t.gap + 1, vx = (b.cx - t.b.cx) / g, vy = (b.cy - t.b.cy) / g;
+    t.v = t.seen ? { x: .6 * t.v.x + .4 * vx, y: .6 * t.v.y + .4 * vy } : { x: vx, y: vy }; t.b = b; t.gap = 0; t.seen = true; t.det = di; }
+  this.tracks.forEach((t, ti) => { if (!usedT.has(ti)) { t.gap++; t.det = -1; } });
+  dets.forEach((b, di) => { if (!usedD.has(di)) this.tracks.push({ id: this.next++, b, v: { x: 0, y: 0 }, gap: 0, seen: false, det: di }); });
+  this.tracks = this.tracks.filter(t => t.gap < (t.id === this.target ? 90 : 20));
+  const tt = this.tracks.find(t => t.id === this.target); return tt ? tt.det : -1;
+};
+/* Start by choosing the athlete: by tap position, else the tallest person. */
+Tracker.prototype.start = function (list, tap) { this.tracks = []; this.step(list);
+  const di = tap ? personAt(list, tap.x, tap.y, this.ar) : largestPerson(list, this.ar); const t = this.tracks.find(q => q.det === di);
+  this.target = t ? t.id : null; return di; };
+
+const API = { Tracker, box, pickPerson, largestPerson, personAt, sprintFV, simTime, reverseFV, timeAt, analyse, REF, EX, ZONES, zoneOf, pct1rm, lvProfile, grade, springMass, reverseSprint, reverseJump, reversePace, lowpass, fillGaps, SIDES, symIdx, mean, median };
 if (typeof module !== "undefined" && module.exports) module.exports = API; else root.BIO = API;
 })(typeof self !== "undefined" ? self : this);

@@ -72,14 +72,35 @@ const prev = $("prev"); let file = null, url = null, trim = [0, 0];
 $("recBtn").onclick = () => $("fileRec").click(); $("pickBtn").onclick = () => $("filePick").click();
 for (const id of ["fileRec", "filePick"]) $(id).addEventListener("change", e => { const f = e.target.files[0]; if (f) loadVideo(f); e.target.value = ""; });
 function loadVideo(f) { file = f; if (url) URL.revokeObjectURL(url); url = URL.createObjectURL(f); prev.src = url; $("vid").src = url;
-  $("prevStage").hidden = false; $("trimRow").hidden = false;
+  $("prevStage").hidden = false; $("trimRow").hidden = false; $("pickRow").hidden = false; PICK = null; pickTxt();
   prev.onloadedmetadata = () => { trim = [0, prev.duration]; $("vidInfo").textContent = `${f.name || "Video"} · ${prev.videoWidth}×${prev.videoHeight} · ${prev.duration.toFixed(2)} s of file time`; trimTxt(); gate(); }; }
 function trimTxt() { const p = num($("play").value) || 30, r = num($("rec").value) || p; $("trimInfo").textContent = `Analyse ${trim[0].toFixed(2)}–${trim[1].toFixed(2)} s (≈${Math.round((trim[1] - trim[0]) * p)} frames, ${((trim[1] - trim[0]) * p / r).toFixed(2)} s real time)`; }
-$("setStart").onclick = () => { trim[0] = Math.min(prev.currentTime, trim[1] - .05); trimTxt(); };
+$("setStart").onclick = () => { trim[0] = Math.min(prev.currentTime, trim[1] - .05); trimTxt(); if (PICK) { PICK = null; pickTxt("Start changed — pick the athlete again."); } };
 $("setEnd").onclick = () => { trim[1] = Math.max(prev.currentTime, trim[0] + .05); trimTxt(); };
 function gate() { const need = $("ath").value !== "me" && !$("consent").checked;
   $("consentNote").className = need ? "note" : "note"; $("consentNote").style.color = need ? "var(--co)" : "";
   $("goBtn").disabled = !file || need; }
+
+
+/* ---------- pick the athlete (multi-person videos) ---------- */
+let PICK = null, pickList = null;
+function pickTxt(msg) { $("pickInfo").textContent = msg || (PICK ? "✓ Athlete selected — Jarvis will follow only this person." : "If other people are in the video, tap the athlete so Jarvis follows only them. (Otherwise the tallest person is used.)"); $("athBtn").textContent = PICK ? "👤 Change athlete" : "👤 Pick the athlete"; }
+function prevMap() { const r = prev.getBoundingClientRect(), W = prev.videoWidth, H = prev.videoHeight, s = Math.min(r.width / W, r.height / H); return { r, W, H, s, ox: (r.width - W * s) / 2, oy: (r.height - H * s) / 2 }; }
+$("athBtn").onclick = async () => {
+  try { pickTxt("Finding people…"); const lm = await load($("model").value); prev.pause(); await seek(prev, trim[0] + .001);
+    tsBase += 50; const r = lm.detectForVideo(prev, tsBase); pickList = (r.landmarks || []).map(p => p.map(q => [q.x, q.y, q.visibility ?? 1]));
+    if (!pickList.length) { pickTxt("Nobody found at the start frame — move 'Start here' to a frame where the athlete is visible."); return; }
+    if (pickList.length === 1) { const b = BIO.box(pickList[0]); PICK = { x: b.cx, y: b.cy }; pickTxt("✓ Only one person at the start — selected."); drawPick(0); setTimeout(() => $("pickCv").hidden = true, 1500); return; }
+    drawPick(-1); $("pickCv").hidden = false; prev.controls = false; pickTxt(`${pickList.length} people found — tap the athlete.`);
+  } catch (e) { pickTxt(/fetch|import/i.test(e?.message || "") ? "Couldn't load the pose model — connect to the internet." : "Couldn't detect people: " + (e?.message || e)); }
+};
+function drawPick(sel) { const cv = $("pickCv"), d = devicePixelRatio || 1, m = prevMap(), x = cv.getContext("2d"); cv.width = m.r.width * d; cv.height = m.r.height * d; x.clearRect(0, 0, cv.width, cv.height);
+  pickList.forEach((lm, i) => { const b = BIO.box(lm), X = v => (m.ox + v * m.W * m.s) * d, Y = v => (m.oy + v * m.H * m.s) * d;
+    x.strokeStyle = i === sel ? "#4be39a" : "#3fdcff"; x.lineWidth = (i === sel ? 4 : 2) * d; x.strokeRect(X(b.x0), Y(b.y0), X(b.x1) - X(b.x0), Y(b.y1) - Y(b.y0));
+    x.fillStyle = x.strokeStyle; x.font = `bold ${16 * d}px system-ui`; x.fillText(String(i + 1), X(b.x0) + 4 * d, Y(b.y0) + 18 * d); }); }
+$("pickCv").addEventListener("click", e => { if (!pickList) return; const m = prevMap(), x = (e.clientX - m.r.left - m.ox) / (m.W * m.s), y = (e.clientY - m.r.top - m.oy) / (m.H * m.s);
+  const i = BIO.personAt(pickList, x, y, m.W / m.H); if (i < 0) return; const b = BIO.box(pickList[i]); PICK = { x: b.cx, y: b.cy }; drawPick(i); pickTxt();
+  setTimeout(() => { $("pickCv").hidden = true; prev.controls = true; }, 900); });
 
 /* ---------- pose model ---------- */
 let landmarker = null, landmarkerKey = "", tsBase = 0;
@@ -89,7 +110,7 @@ async function load(key) {
   $("progTxt").textContent = "Loading pose model (first time needs internet)…";
   const { FilesetResolver, PoseLandmarker } = await import(`${MP_URL}/vision_bundle.mjs`);
   const fileset = await FilesetResolver.forVisionTasks(`${MP_URL}/wasm`);
-  const opts = d => ({ baseOptions: { modelAssetPath: modelUrl(key), delegate: d }, runningMode: "VIDEO", numPoses: 1, minPoseDetectionConfidence: .4, minTrackingConfidence: .4 });
+  const opts = d => ({ baseOptions: { modelAssetPath: modelUrl(key), delegate: d }, runningMode: "VIDEO", numPoses: 5, minPoseDetectionConfidence: .4, minTrackingConfidence: .4 });
   try { landmarker = await PoseLandmarker.createFromOptions(fileset, opts("GPU")); } catch { landmarker = await PoseLandmarker.createFromOptions(fileset, opts("CPU")); }
   landmarkerKey = key; return landmarker;
 }
@@ -108,13 +129,17 @@ $("goBtn").onclick = async () => {
     if (v.readyState < 1) await new Promise(r => v.onloadedmetadata = r);
     const total = Math.max(1, Math.floor((trim[1] - trim[0]) * play)), maxF = Math.max(30, num($("maxF").value) || 600);
     const stride = Math.ceil(total / maxF), nF = Math.floor(total / stride), frames = [], times = [];
-    const t0 = performance.now();
+    const t0 = performance.now(), trk = new BIO.Tracker(v.videoWidth / v.videoHeight); let crowd = 0, lost = 0;
     for (let k = 0; k < nF; k++) {
       if (stop) break;
       const ft = trim[0] + (k * stride + .5) / play; await seek(v, Math.min(ft, v.duration - .001));
       tsBase += Math.max(1, Math.round(1000 * stride / rec));
-      const r = lm.detectForVideo(v, tsBase);
-      const p = r.landmarks && r.landmarks[0], w = r.worldLandmarks && r.worldLandmarks[0];
+      const r = lm.detectForVideo(v, tsBase), list = r.landmarks || [];
+      let di;
+      if (k === 0 || trk.target == null) { di = list.length ? trk.start(list.map(p => p.map(q => [q.x, q.y, q.visibility ?? 1])), PICK) : -1; }
+      else di = trk.step(list.map(p => p.map(q => [q.x, q.y, q.visibility ?? 1])));
+      if (list.length > 1) crowd++; if (di < 0) lost++;
+      const p = di >= 0 ? list[di] : null, w = di >= 0 && r.worldLandmarks ? r.worldLandmarks[di] : null;
       frames.push(p ? { lm: p.map(q => [+q.x.toFixed(5), +q.y.toFixed(5), +(q.visibility ?? 1).toFixed(2)]), wl: w ? w.map(q => [+q.x.toFixed(4), +q.y.toFixed(4), +q.z.toFixed(4)]) : null } : { lm: null, wl: null });
       times.push(ft);
       if (k % 5 === 0) { const el = (performance.now() - t0) / 1000, eta = el / (k + 1) * (nF - k - 1);
@@ -127,6 +152,8 @@ $("goBtn").onclick = async () => {
     OPT = currentOpt(rec / stride);
     if (stride > 1) toast(`Clip was long — analysed every ${stride}th frame (${(rec / stride).toFixed(0)} fps). Trim the clip for full detail.`);
     run();
+    if (crowd) OUT.warnings.unshift(`${crowd} frames had more than one person — Jarvis followed ${PICK ? "the athlete you picked" : "the tallest person (tap 👤 Pick the athlete to choose)"}${lost ? `; the athlete was hidden or unclear in ${lost} frames (short gaps filled, long gaps left out)` : ""}.`);
+    renderReport();
     $("progTxt").textContent = `Done: ${RAW.frames.length} frames in ${((performance.now() - t0) / 1000).toFixed(0)} s.`;
     show("report");
   } catch (e) {

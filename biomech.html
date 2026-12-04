@@ -62,7 +62,7 @@ canvas.chart{width:100%;height:220px;background:#08101e;border:1px solid var(--l
 <body>
 <header>
   <div class="orb" aria-hidden="true"></div>
-  <div><h1>Biomech Lab</h1><div class="sub">Jarvis · video biomechanics · v1.2</div></div>
+  <div><h1>Biomech Lab</h1><div class="sub">Jarvis · video biomechanics · v1.3</div></div>
   <select id="ath" aria-label="Athlete"></select>
   <a href="index.html">← Jarvis</a>
 </header>
@@ -123,7 +123,8 @@ canvas.chart{width:100%;height:220px;background:#08101e;border:1px solid var(--l
           <input type="file" id="filePick" accept="video/*" hidden>
         </div>
         <p class="note" id="vidInfo">No video loaded.</p>
-        <div class="stage" id="prevStage" hidden><video id="prev" controls playsinline muted></video></div>
+        <div class="stage" id="prevStage" hidden><video id="prev" controls playsinline muted></video><canvas id="pickCv" hidden style="pointer-events:auto;cursor:crosshair"></canvas></div>
+        <div class="row" style="margin-top:8px" id="pickRow" hidden><button type="button" class="pri" id="athBtn">👤 Pick the athlete</button><span class="note" id="pickInfo">If other people are in the video, tap the athlete so Jarvis follows only them.</span></div>
         <div class="row" style="margin-top:8px" id="trimRow" hidden>
           <button type="button" id="setStart">Start here</button><button type="button" id="setEnd">End here</button>
           <span class="note" id="trimInfo"></span>
