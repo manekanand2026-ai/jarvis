@@ -67,3 +67,7 @@ Video biomechanics on the phone. Open from the "Biomech Lab →" link in the Jar
 - History: load–velocity profile from saved sets at 2+ loads → estimated 1RM (velocity at 1RM editable per exercise).
 - Deadlift / clean / hip-thrust reps that start from the bottom are now detected; lowering time fixed.
 - Jarvis bottom bar now has a ⚡ Biomech button.
+
+### Biomech Lab v1.2 (4 Dec 2026)
+- Fix: option boxes (exercise, load, action side, known speed) now only appear for the movement they belong to.
+- New: Sprint force–velocity profile from split times (Samozino et al. field method) in the Reverse tab: Vmax, τ, F0, V0, Pmax, RFmax, DRF, fit check, F–v/power chart, save to history, and reverse-engineering of a target time (force route, speed route, both) with which lever matters more.

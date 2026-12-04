@@ -8,7 +8,7 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": 
 const num = v => { const x = parseFloat(String(v).replace(",", ".")); return isFinite(x) ? x : NaN; };
 const fmt = (v, dp = 2) => (typeof v === "number" && isFinite(v)) ? v.toFixed(dp) : "–";
 const toast = m => { document.querySelectorAll(".toast").forEach(x => x.remove()); const t = document.createElement("div"); t.className = "toast"; t.textContent = m; document.body.append(t); setTimeout(() => t.remove(), 2600); };
-const MODE_NAME = { sprint_accel: "Sprint acceleration", sprint_maxv: "Sprint max velocity", distance: "Running economy", jump: "Countermovement jump", dropjump: "Drop jump", lift: "Lift (VBT)", throw: "Throw / strike", kick: "Kick", any: "Joint angles" };
+const MODE_NAME = { fvp: "Sprint F–v profile", sprint_accel: "Sprint acceleration", sprint_maxv: "Sprint max velocity", distance: "Running economy", jump: "Countermovement jump", dropjump: "Drop jump", lift: "Lift (VBT)", throw: "Throw / strike", kick: "Kick", any: "Joint angles" };
 
 /* ---------- storage: shares athletes with the Jarvis app (jarvis.v1), keeps its own data ---------- */
 const BKEY = "jarvis.bio.v1";
@@ -302,7 +302,7 @@ function fillReverse() { if (!OUT) return; const m = OUT.opt.mode;
   if (m === "jump") { const h = mval("h"), tp = mval("tprop"); if (isFinite(h)) { $("rj_h").value = h.toFixed(1); $("rj_t").value = (h + 5).toFixed(0); } if (isFinite(tp)) $("rj_tp").value = tp.toFixed(3); $("revMode").value = "jump"; }
   if (m === "distance") { const sf = mval("sf"), sl = mval("sl"); if (isFinite(sf)) $("rp_cad").value = (sf * 60).toFixed(0); if (isFinite(sl)) $("rp_sl").value = sl.toFixed(2); $("revMode").value = "pace"; }
   revUI(); }
-function revUI() { const m = $("revMode").value; $("revSprint").hidden = m !== "sprint"; $("revJump").hidden = m !== "jump"; $("revPace").hidden = m !== "pace"; calcRev(); }
+function revUI() { const m = $("revMode").value; $("revSprint").hidden = m !== "sprint"; $("revJump").hidden = m !== "jump"; $("revPace").hidden = m !== "pace"; $("revFV").hidden = m !== "fv"; calcRev(); }
 $("revMode").addEventListener("change", revUI);
 document.querySelectorAll("#tab-reverse input").forEach(i => i.addEventListener("input", e => { if (e.target.id === "rv_fly" && num(e.target.value) > 0) $("rv_target").value = (10 / num(e.target.value)).toFixed(2); if (e.target.id === "rv_fly30" && num(e.target.value) > 0) $("rv_target").value = (30 / num(e.target.value)).toFixed(2); calcRev(); }));
 const pc = v => (v >= 0 ? "+" : "") + v.toFixed(1) + "%";
@@ -342,6 +342,49 @@ function calcRev() {
       <p class="note">This is the average over the race. Film at goal pace (not easy pace) for the "now" numbers; for 800 m, compare the first and last 200 m to see which lever drops off with fatigue.</p>`; }
 }
 function parseTime(s) { s = String(s || "").trim(); if (!s) return NaN; const p = s.split(":").map(num); return p.length === 2 ? p[0] * 60 + p[1] : p[0]; }
+
+
+/* ---------- sprint force–velocity profile (split times) ---------- */
+$("fvTbl").tBodies[0].innerHTML = [5, 10, 20, 30, 40, ""].map(d => `<tr><td><input class="fvd" inputmode="decimal" value="${d}"></td><td><input class="fvt" inputmode="decimal" placeholder="s"></td></tr>`).join("");
+let FV = null;
+$("fvGo").onclick = () => {
+  const rows = [...$("fvTbl").tBodies[0].rows].map(r => ({ d: num(r.querySelector(".fvd").value), t: num(r.querySelector(".fvt").value) })).filter(q => q.d > 0 && q.t > 0);
+  const mass = num($("mass").value) || 70, height = num($("height").value) || 175;
+  try { FV = BIO.sprintFV(rows, { mass, height, temp: num($("fv_temp").value) || 25, wind: num($("fv_wind").value) || 0 }); FV.date = new Date().toISOString(); }
+  catch (e) { $("fvOut").innerHTML = `<p class="note" style="color:var(--co)">${esc(e.message)}</p>`; return; }
+  const f = FV, td = num($("fv_td").value) || f.splits[f.splits.length - 1].d, tt = num($("fv_tt").value);
+  const s = BIO.reverseFV(f, td, tt > 0 ? tt : BIO.timeAt(td, f.vmax, f.tau) - .05);
+  const forceLed = Math.abs(s.sensitivity.f10) > Math.abs(s.sensitivity.v10);
+  const fit = f.rmse < .03 ? "good" : f.rmse < .06 ? "fair — check the times" : "poor — re-check the split times";
+  let html = `<div class="scroll"><table><tr><th>Measure</th><th class="n">Value</th><th>What it means</th></tr>
+    <tr><td>Top speed reached (Vmax)</td><td class="n"><b>${f.vmax.toFixed(2)} m/s</b></td><td class="note">Modelled from the splits</td></tr>
+    <tr><td>Acceleration time constant (τ)</td><td class="n">${f.tau.toFixed(2)} s</td><td class="note">Smaller = reaches top speed sooner</td></tr>
+    <tr><td>F0 — max horizontal force</td><td class="n"><b>${f.F0kg.toFixed(2)} N/kg</b></td><td class="note">${f.F0.toFixed(0)} N · the 'push' in the first steps</td></tr>
+    <tr><td>V0 — theoretical max velocity</td><td class="n"><b>${f.V0.toFixed(2)} m/s</b></td><td class="note">Speed at which force would fall to zero</td></tr>
+    <tr><td>Pmax — max horizontal power</td><td class="n"><b>${f.Pmaxkg.toFixed(1)} W/kg</b></td><td class="note">F0 × V0 ÷ 4</td></tr>
+    <tr><td>RFmax — best ratio of forces</td><td class="n">${f.RFmax.toFixed(1)}%</td><td class="note">Share of force pointed forwards (from 0.3 s)</td></tr>
+    <tr><td>DRF — loss of force direction with speed</td><td class="n">${f.DRF.toFixed(1)}%</td><td class="note">Less negative = keeps pushing forwards as speed rises</td></tr>
+    <tr><td>Fit to your splits</td><td class="n">±${(f.rmse * 1000).toFixed(0)} ms</td><td class="note">${fit}</td></tr></table></div>
+    <p class="note">Split check: ${f.pred.map(p => `${p.d} m ${p.t.toFixed(2)} vs model ${p.tp.toFixed(2)}`).join(" · ")}. F–v slope and DRF are the least repeatable measures — compare trends, not single values.</p>
+    <div class="guide"><b>Reverse-engineer ${td} m${tt > 0 ? ` in ${tt.toFixed(2)} s` : ""}.</b> Now ≈ ${s.now.toFixed(2)} s.
+      <br>• Force route: F0 to <b>${s.forceRoute.F0kg.toFixed(2)} N/kg</b> (${pc(s.forceRoute.pct)}), V0 unchanged.
+      <br>• Speed route: V0 to <b>${s.speedRoute.V0.toFixed(2)} m/s</b> (${pc(s.speedRoute.pct)}), F0 unchanged.
+      <br>• Both: ${pc(s.bothRoute.pct)} each → F0 ${s.bothRoute.F0kg.toFixed(2)} N/kg, V0 ${s.bothRoute.V0.toFixed(2)} m/s, Pmax ${s.bothRoute.Pmaxkg.toFixed(1)} W/kg.
+      <br>Over ${td} m, +10% F0 saves ${Math.abs(s.sensitivity.f10 * 1000).toFixed(0)} ms and +10% V0 saves ${Math.abs(s.sensitivity.v10 * 1000).toFixed(0)} ms — so <b>${forceLed ? "force (F0)" : "velocity (V0)"}</b> is the bigger lever at this distance.</div>
+    <div class="cue info"><b>What to train</b><ul>${forceLed
+      ? "<li>Raise F0 and RF: heavy sleds (>50% BM loads for speed-strength), hill sprints, acceleration starts, max strength and hip-extension power.</li><li>Cue the early steps: forward lean, push the ground back.</li>"
+      : "<li>Raise V0 and keep DRF: max-velocity flys, wickets, light sleds (<15% BM), assisted/downhill only if mechanics hold, reactive strength (pogos, hurdle hops).</li><li>Front-side mechanics and fast leg recovery.</li>"}
+      <li>Re-test with the same gates, surface and start every 4–6 weeks.</li></ul></div>`;
+  $("fvOut").innerHTML = html;
+  const cv = $("fvChart"); cv.hidden = false; const cu = f.curve.filter(q => q.v > .3);
+  lineChart(cv, [{ name: "Horizontal force N/kg", y: cu.map(q => q.Fh / f.mass), c: "#3fdcff" }, { name: "Power W/kg ÷ 2", y: cu.map(q => q.P / f.mass / 2), c: "#ffc46b" }], { xlab: `speed 0 → ${f.vmax.toFixed(1)} m/s` });
+};
+$("fvSave").onclick = () => { if (!FV) return toast("Calculate the profile first"); const a = curAth(); if (a.id !== "me" && !$("consent").checked) return toast("Tick consent for this athlete on the Capture tab first");
+  const M = (key, label, value, unit, dp) => ({ key, label, value: +value.toFixed(4), unit, dp });
+  B.sessions.push({ id: Date.now().toString(36), athleteId: a.id, athleteName: a.name, date: FV.date, mode: "fvp", opt: { mass: FV.mass },
+    metrics: [M("vmax", "Top speed (Vmax)", FV.vmax, "m/s", 2), M("F0kg", "F0", FV.F0kg, "N/kg", 2), M("V0", "V0", FV.V0, "m/s", 2), M("Pmaxkg", "Pmax", FV.Pmaxkg, "W/kg", 1), M("RFmax", "RFmax", FV.RFmax, "%", 1), M("DRF", "DRF", FV.DRF, "%", 1), M("tau", "τ", FV.tau, "s", 2)].concat(FV.splits.map(q => M("t" + q.d, `${q.d} m time`, q.t, "s", 2))),
+    cues: [], warnings: [] });
+  persist(); renderHistory(); toast("Profile saved to history"); };
 
 /* ---------- history ---------- */
 function mySessions() { return B.sessions.filter(s => s.athleteId === $("ath").value).sort((a, b) => b.date.localeCompare(a.date)); }

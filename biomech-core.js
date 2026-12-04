@@ -516,6 +516,50 @@ function reversePace(cur, distM, timeS) {
   const v = distM / timeS; return { v, slAtCad: v / (cur.sf || 3), cadAtSl: v / (cur.sl || 1.5) * 60, pacePerKm: 1000 / v };
 }
 
-const API = { analyse, REF, EX, ZONES, zoneOf, pct1rm, lvProfile, grade, springMass, reverseSprint, reverseJump, reversePace, lowpass, fillGaps, SIDES, symIdx, mean, median };
+
+/* ---------- sprint force–velocity profile from split times (Samozino et al. 2016 field method) ---------- */
+/* Mono-exponential speed model v(t) = Vmax(1 − e^(−t/τ)); horizontal force = m·a + air drag; linear F–v fit → F0, V0, Pmax; RF and DRF. */
+const posAt = (t, vm, tau) => vm * (t + tau * Math.exp(-t / tau) - tau);
+function timeAt(d, vm, tau) { let t = Math.max(.3, d / vm + tau); for (let k = 0; k < 30; k++) { const f = posAt(t, vm, tau) - d, df = vm * (1 - Math.exp(-t / tau)); if (df <= 1e-9) break; const nt = t - f / df; if (Math.abs(nt - t) < 1e-7) { t = nt; break; } t = Math.max(1e-3, nt); } return t; }
+function fitSplits(splits) {
+  const sse = (vm, tau) => splits.reduce((a, q) => a + (timeAt(q.d, vm, tau) - q.t) ** 2, 0);
+  let best = { e: Infinity };
+  for (let vm = 4; vm <= 13.5; vm += .1) for (let tau = .3; tau <= 3; tau += .02) { const e = sse(vm, tau); if (e < best.e) best = { e, vm, tau }; }
+  let st = { vm: .1, tau: .02 };
+  for (let it = 0; it < 6; it++) { const c = { ...best }; for (let i = -10; i <= 10; i++) for (let j = -10; j <= 10; j++) { const vm = c.vm + i * st.vm / 10, tau = c.tau + j * st.tau / 10; if (tau <= .05 || vm <= 1) continue; const e = sse(vm, tau); if (e < best.e) best = { e, vm, tau }; } st = { vm: st.vm / 10, tau: st.tau / 10 }; }
+  return { vmax: best.vm, tau: best.tau, rmse: Math.sqrt(best.e / splits.length) };
+}
+function sprintFV(splits, o) {
+  o = Object.assign({ mass: 70, height: 175, temp: 25, pressure: 760, wind: 0 }, o || {});
+  const sp = splits.filter(q => q.d > 0 && q.t > 0).sort((a, b) => a.d - b.d); if (sp.length < 3) throw new Error("Enter at least 3 split times");
+  const m = o.mass, h = o.height / 100, f = fitSplits(sp), { vmax, tau } = f;
+  const Af = 0.2025 * Math.pow(h, .725) * Math.pow(m, .425) * .266, rho = 1.293 * (o.pressure / 760) * (273 / (273 + o.temp)), k = .5 * rho * Af * .9;
+  const T = sp[sp.length - 1].t, pts = [];
+  for (let t = 0; t <= Math.max(T, 4 * tau); t += .01) { const v = vmax * (1 - Math.exp(-t / tau)), a = vmax / tau * Math.exp(-t / tau), Fh = m * a + k * (v - o.wind) ** 2, Fv = m * G;
+    pts.push({ t, v, a, Fh, RF: Fh / Math.hypot(Fh, Fv), P: Fh * v }); }
+  const fitPts = pts.filter(q => q.v < .99 * vmax);
+  const mv = mean(fitPts.map(q => q.v)), mF = mean(fitPts.map(q => q.Fh)); let sxy = 0, sxx = 0; for (const q of fitPts) { sxy += (q.v - mv) * (q.Fh - mF); sxx += (q.v - mv) ** 2; }
+  const S = sxy / sxx, F0 = mF - S * mv, V0 = -F0 / S, Pmax = F0 * V0 / 4;
+  const rfp = pts.filter(q => q.t >= .3 && q.v < .99 * vmax); let rx = 0, rxx = 0; const rv = mean(rfp.map(q => q.v)), rr = mean(rfp.map(q => q.RF));
+  for (const q of rfp) { rx += (q.v - rv) * (q.RF - rr); rxx += (q.v - rv) ** 2; }
+  const DRF = rx / rxx * 100, RFmax = maxOf(rfp.map(q => q.RF)) * 100;
+  return { vmax, tau, rmse: f.rmse, F0, F0kg: F0 / m, V0, Pmax, Pmaxkg: Pmax / m, SFV: S / m, RFmax, DRF, k, mass: m, accMax: vmax / tau, splits: sp,
+    pred: sp.map(q => ({ d: q.d, t: q.t, tp: timeAt(q.d, vmax, tau) })), curve: pts.filter((q, i) => i % 5 === 0) };
+}
+/* Time over a distance for a given horizontal F0 (N) and V0 (m/s), ignoring air drag (for "what-if" comparisons). */
+function simTime(F0, V0, m, d) { const tau = m * V0 / F0; return timeAt(d, V0, tau); }
+function reverseFV(fv, distance, targetReal, actualReal) {
+  const m = fv.mass, now = simTime(fv.F0, fv.V0, m, distance);
+  const real = isFinite(actualReal) ? actualReal : timeAt(distance, fv.vmax, fv.tau), targetT = now + (targetReal - real);   // work in changes, so air drag cancels
+  const solve = (fn) => { let lo = .3, hi = 3; for (let i = 0; i < 60; i++) { const mid = (lo + hi) / 2; if (fn(mid) > targetT) lo = mid; else hi = mid; } return (lo + hi) / 2; };
+  const fF = solve(x => simTime(fv.F0 * x, fv.V0, m, distance)), fV = solve(x => simTime(fv.F0, fv.V0 * x, m, distance)), fB = solve(x => simTime(fv.F0 * x, fv.V0 * x, m, distance));
+  return { now: real, target: targetReal, distance,
+    forceRoute: { F0: fv.F0 * fF, F0kg: fv.F0 * fF / m, pct: (fF - 1) * 100, ok: fF < 2.9 },
+    speedRoute: { V0: fv.V0 * fV, pct: (fV - 1) * 100, ok: fV < 2.9 },
+    bothRoute: { F0kg: fv.F0kg * fB, V0: fv.V0 * fB, pct: (fB - 1) * 100, Pmaxkg: fv.Pmaxkg * fB * fB },
+    sensitivity: { f10: simTime(fv.F0 * 1.1, fv.V0, m, distance) - now, v10: simTime(fv.F0, fv.V0 * 1.1, m, distance) - now } };
+}
+
+const API = { sprintFV, simTime, reverseFV, timeAt, analyse, REF, EX, ZONES, zoneOf, pct1rm, lvProfile, grade, springMass, reverseSprint, reverseJump, reversePace, lowpass, fillGaps, SIDES, symIdx, mean, median };
 if (typeof module !== "undefined" && module.exports) module.exports = API; else root.BIO = API;
 })(typeof self !== "undefined" ? self : this);

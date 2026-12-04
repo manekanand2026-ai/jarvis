@@ -10,6 +10,7 @@
 <style>
 :root{color-scheme:dark;--bg:#060b16;--panel:#0c1526;--line:#1c2a44;--ink:#e6f1ff;--mute:#8aa0bf;--cy:#3fdcff;--cyd:#0b2a3a;--co:#ff7a5c;--ok:#4be39a;--am:#ffc46b}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding-bottom:calc(72px + env(safe-area-inset-bottom))}
 header{position:sticky;top:0;z-index:5;background:#060b16ee;backdrop-filter:blur(8px);border-bottom:1px solid var(--line);padding:calc(10px + env(safe-area-inset-top)) 14px 10px;display:flex;gap:10px;align-items:center}
 .orb{width:34px;height:34px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#bff4ff,var(--cy) 40%,#06425a 75%);box-shadow:0 0 18px #3fdcff88;flex:none}
@@ -61,7 +62,7 @@ canvas.chart{width:100%;height:220px;background:#08101e;border:1px solid var(--l
 <body>
 <header>
   <div class="orb" aria-hidden="true"></div>
-  <div><h1>Biomech Lab</h1><div class="sub">Jarvis · video biomechanics · v1.1</div></div>
+  <div><h1>Biomech Lab</h1><div class="sub">Jarvis · video biomechanics · v1.2</div></div>
   <select id="ath" aria-label="Athlete"></select>
   <a href="index.html">← Jarvis</a>
 </header>
@@ -210,7 +211,7 @@ canvas.chart{width:100%;height:220px;background:#08101e;border:1px solid var(--l
   <div class="card">
     <h2>Reverse-engineer the target</h2>
     <p class="note">Start from the result you want, then work backwards through the physics to what the body must produce — and what to train. Values fill from the last analysis; you can edit them.</p>
-    <div class="row"><label class="f">Model<select id="revMode"><option value="sprint">Sprint speed</option><option value="jump">Jump height</option><option value="pace">Race pace (cadence / step length)</option></select></label></div>
+    <div class="row"><label class="f">Model<select id="revMode"><option value="sprint">Sprint speed</option><option value="jump">Jump height</option><option value="pace">Race pace (cadence / step length)</option><option value="fv">Sprint force–velocity profile (split times)</option></select></label></div>
   </div>
   <div class="card" id="revSprint">
     <h2>Now</h2>
@@ -233,6 +234,14 @@ canvas.chart{width:100%;height:220px;background:#08101e;border:1px solid var(--l
       <label class="f">Target height (cm)<input id="rj_t" inputmode="decimal"></label>
     </div>
     <div id="rjOut" style="margin-top:12px"></div>
+  </div>
+  <div class="card" id="revFV" hidden>
+    <p class="note">From timing gates (or video split marks) over one maximal sprint from a standing start. Times start at first movement. Uses body mass and height from Capture. Method: Samozino et al. field method.</p>
+    <div class="scroll"><table id="fvTbl"><thead><tr><th>Split distance (m)</th><th>Time (s)</th></tr></thead><tbody></tbody></table></div>
+    <div class="row" style="margin-top:8px"><label class="f">Air temp (°C)<input id="fv_temp" inputmode="decimal" value="25"></label><label class="f">Wind (m/s, + = headwind)<input id="fv_wind" inputmode="decimal" value="0"></label>
+      <label class="f">Target: distance (m)<input id="fv_td" inputmode="decimal" value="30"></label><label class="f">Target time (s)<input id="fv_tt" inputmode="decimal"></label></div>
+    <div class="row" style="margin-top:8px"><button class="pri" id="fvGo">Calculate profile</button><button id="fvSave">Save to history</button></div>
+    <div id="fvOut" style="margin-top:12px"></div><canvas class="chart" id="fvChart" hidden></canvas>
   </div>
   <div class="card" id="revPace" hidden>
     <div class="row">
