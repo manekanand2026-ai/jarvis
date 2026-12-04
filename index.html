@@ -17,9 +17,10 @@ header{position:sticky;top:0;z-index:5;background:#060b16ee;backdrop-filter:blur
 header h1{font-size:19px;margin:0;letter-spacing:.3px}header .sub{font-size:12px;color:var(--mute)}
 header select{margin-left:auto;max-width:48%}
 main{max-width:980px;margin:0 auto;padding:14px}
-nav{position:fixed;bottom:0;left:0;right:0;display:grid;grid-template-columns:repeat(6,1fr);background:#0a1222;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);z-index:6}
+nav{position:fixed;bottom:0;left:0;right:0;display:grid;grid-template-columns:repeat(7,1fr);background:#0a1222;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);z-index:6}
 nav button{background:none;border:0;color:var(--mute);font-size:11px;padding:8px 2px;min-height:58px;display:flex;flex-direction:column;align-items:center;gap:2px}
 nav button b{font-size:20px;line-height:1}nav button.on{color:var(--cy)}
+nav a{color:var(--cy);font-size:11px;padding:8px 2px;min-height:58px;display:flex;flex-direction:column;align-items:center;gap:2px;text-decoration:none}nav a b{font-size:20px;line-height:1}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:14px}
 h2{font-size:18px;margin:0 0 10px}
 .row{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
@@ -68,7 +69,6 @@ h3{font-size:15px;margin:14px 0 4px;color:var(--cy)}
   <div class="orb" aria-hidden="true"></div>
   <div><h1>Jarvis</h1><div class="sub">Body composition · SSPL · v1.5</div></div>
   <select id="ath" aria-label="Athlete"></select>
-  <a href="biomech.html" style="color:var(--cy);font-size:13px;text-decoration:none;white-space:nowrap">Biomech Lab →</a>
 </header>
 
 <main>
@@ -184,6 +184,7 @@ h3{font-size:15px;margin:14px 0 4px;color:var(--cy)}
   <button data-tab="history"><b>↗</b>History</button>
   <button data-tab="athletes"><b>☰</b>Athletes</button>
   <button data-tab="settings"><b>⚙</b>Settings</button>
+  <a href="biomech.html"><b>⚡</b>Biomech</a>
 </nav>
 
 <dialog id="dlg"><form id="af" method="dialog">

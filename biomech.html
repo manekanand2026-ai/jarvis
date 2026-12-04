@@ -61,7 +61,7 @@ canvas.chart{width:100%;height:220px;background:#08101e;border:1px solid var(--l
 <body>
 <header>
   <div class="orb" aria-hidden="true"></div>
-  <div><h1>Biomech Lab</h1><div class="sub">Jarvis · video biomechanics · v1.0</div></div>
+  <div><h1>Biomech Lab</h1><div class="sub">Jarvis · video biomechanics · v1.1</div></div>
   <select id="ath" aria-label="Athlete"></select>
   <a href="index.html">← Jarvis</a>
 </header>
@@ -89,7 +89,13 @@ canvas.chart{width:100%;height:220px;background:#08101e;border:1px solid var(--l
           <label class="f">Camera view<select id="view"><option value="side">Side-on</option><option value="front">Front</option><option value="back">Back</option></select></label>
           <label class="f">Camera<select id="camera"><option value="fixed">Fixed on tripod</option><option value="pan">Panning / following</option></select></label>
           <label class="f" id="wAction" hidden>Action side<select id="action"><option value="R">Right</option><option value="L">Left</option></select></label>
-          <label class="f" id="wTrack" hidden>Track<select id="liftTrack"><option value="hip">Hip (squat, jump squat)</option><option value="bar">Hands / bar (clean, press, row)</option></select></label>
+          <label class="f" id="wEx" hidden>Exercise<select id="exercise">
+            <option value="back_squat">Back squat</option><option value="front_squat">Front squat</option><option value="deadlift">Deadlift / trap-bar deadlift</option>
+            <option value="bench">Bench press</option><option value="ohp">Overhead press</option><option value="split_squat">Split squat / lunge</option>
+            <option value="hip_thrust">Hip thrust</option><option value="jump_squat">Jump squat (loaded)</option><option value="clean">Power clean / hang clean</option>
+            <option value="snatch">Snatch / hang snatch</option><option value="other">Other exercise</option></select></label>
+          <label class="f" id="wTrack" hidden>Measure speed at<select id="liftTrack"><option value="auto">Auto (best for this exercise)</option><option value="shoulder">Shoulders (bar on back / front rack)</option><option value="hand">Hands (bar in hands)</option><option value="hip">Hips</option></select></label>
+          <label class="f" id="wLoad" hidden>Load on bar (kg)<input id="load" inputmode="decimal" placeholder="e.g. 100"></label>
           <label class="f" id="wSpeed" hidden>Known speed (m/s, from timing gates)<input id="speed" inputmode="decimal" placeholder="e.g. 9.4"></label>
         </div>
         <div class="guide" id="filmGuide"></div>
@@ -244,6 +250,11 @@ canvas.chart{width:100%;height:220px;background:#08101e;border:1px solid var(--l
     <div class="ctrls"><button id="cmpBtn">Compare ticked (2)</button><button id="expAll">Export all</button></div>
   </div>
   <div class="card" id="cmpCard" hidden><h2>Comparison</h2><div class="scroll"><table id="cmpTbl"></table></div></div>
+  <div class="card"><h2>Load–velocity profile & estimated 1RM</h2>
+    <p class="note">Save lift analyses with the load filled in. With 2 or more different loads (ideally one light ~40–50% and one heavy ~80–90%), Jarvis fits a straight line and reads off the load at the 1RM velocity.</p>
+    <div class="row"><label class="f">Exercise<select id="lvEx"></select></label><label class="f">Velocity at 1RM (m/s)<input id="lvV" inputmode="decimal"></label><label class="f">Only last (days)<input id="lvDays" inputmode="numeric" value="28"></label></div>
+    <div id="lvOut" style="margin-top:10px"></div><canvas class="chart" id="lvChart"></canvas>
+  </div>
   <div class="card"><h2>Trend</h2><div class="row"><label class="f">Movement<select id="trMode"></select></label><label class="f">Measure<select id="trMetric"></select></label></div><canvas class="chart" id="trChart"></canvas></div>
 </section>
 

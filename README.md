@@ -60,3 +60,10 @@ Video biomechanics on the phone. Open from the "Biomech Lab →" link in the Jar
 - **Data:** `localStorage["jarvis.bio.v1"]`, reads athletes from `jarvis.v1`. Video consent tick required per athlete (except "Me / demo"). Export CSV / full data (re-openable) / backup.
 - **Files:** biomech.html, biomech.js (UI), biomech-core.js (engine, no DOM; testable in Node).
 - **Accuracy:** single-camera 2D estimates. Film side-on, tripod, 240 fps slow-mo for running/jumps. Verified on synthetic data: contact/flight within 1 frame, step frequency exact, speed within 1–2%, jump height within ~2% at 240 fps.
+
+### Biomech Lab v1.1 (4 Dec 2026)
+- Lift mode: exercise list (back/front squat, deadlift/trap-bar, bench, overhead press, split squat, hip thrust, jump squat, clean, snatch, other). Speed point chosen per exercise (shoulders = bar on back, hands = bar in hands, hips), with manual override.
+- Load on bar (kg); velocity zones (Mann); rough %1RM from group-average velocity tables (Fahs et al. 2019); near-failure warning against velocity at 1RM.
+- History: load–velocity profile from saved sets at 2+ loads → estimated 1RM (velocity at 1RM editable per exercise).
+- Deadlift / clean / hip-thrust reps that start from the bottom are now detected; lowering time fixed.
+- Jarvis bottom bar now has a ⚡ Biomech button.

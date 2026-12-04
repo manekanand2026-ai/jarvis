@@ -99,7 +99,7 @@ function grade(v, r) { if (!r || !isNum(v)) return "info"; if (v >= r.lo && v <=
 /* raw: { W, H, frames: [ { lm: [[x,y,vis]×33] | null, wl: [[x,y,z]×33] | null } ] }  (lm normalised 0–1)
    opt: { fps (real capture rate), mode, view ('side'|'front'|'back'), camera ('fixed'|'pan'), height (cm), mass (kg), sex, cutoff (Hz), speed (m/s, optional), ref } */
 function analyse(raw, opt) {
-  const o = Object.assign({ fps: 60, mode: "any", view: "side", camera: "fixed", height: 175, mass: 70, sex: "male", cutoff: 0, speed: 0, liftTrack: "hip", action: "R", limb: "arm" }, opt || {});
+  const o = Object.assign({ fps: 60, mode: "any", view: "side", camera: "fixed", height: 175, mass: 70, sex: "male", cutoff: 0, speed: 0, liftTrack: "auto", exercise: "back_squat", load: 0, action: "R", limb: "arm" }, opt || {});
   const REFS = mergeRef(REF, o.ref);
   const n = raw.frames.length, fs = o.fps, W = raw.W, H = raw.H, warn = [];
   if (n < 10) throw new Error("Too few frames with a person detected.");
@@ -331,44 +331,88 @@ function jump(c, out) {
 }
 
 /* ---------- lifting (VBT from video) ---------- */
+/* Exercise library. v1RM = group-average mean concentric velocity at 1RM and table = velocity at %1RM
+   (Fahs, Blumkaitis & Rossow 2019; squat, bench, deadlift, overhead press). Group values only — an athlete's own
+   load–velocity profile is better. Track: where the bar sits on the body (shoulders = bar on back/front rack, hands = bar in hands). */
+const EX = {
+  back_squat:  { name: "Back squat", track: "shoulder", v1rm: .26, table: [[65, .66], [75, .60], [85, .47], [95, .35], [100, .26]] },
+  front_squat: { name: "Front squat", track: "shoulder", v1rm: .30, note: "Uses back-squat velocities as a rough guide" , table: [[65, .66], [75, .60], [85, .47], [95, .35], [100, .26]] },
+  deadlift:    { name: "Deadlift / trap-bar", track: "hand", concFirst: true, v1rm: .22, table: [[65, .57], [75, .47], [85, .38], [95, .27], [100, .22]] },
+  bench:       { name: "Bench press", track: "hand", v1rm: .18, table: [[65, .62], [75, .56], [85, .42], [95, .25], [100, .18]] },
+  ohp:         { name: "Overhead press", track: "hand", v1rm: .24, table: [[65, .77], [75, .65], [85, .50], [95, .36], [100, .24]] },
+  split_squat: { name: "Split squat / lunge", track: "shoulder" },
+  hip_thrust:  { name: "Hip thrust", track: "hip", concFirst: true },
+  jump_squat:  { name: "Jump squat (loaded)", track: "shoulder", ballistic: true },
+  clean:       { name: "Power clean / hang clean", track: "hand", concFirst: true, ballistic: true },
+  snatch:      { name: "Snatch / hang snatch", track: "hand", concFirst: true, ballistic: true },
+  other:       { name: "Other exercise", track: "hip" }
+};
+const ZONES = [ // Mann (NCAA / Developing Explosive Athletes) — mean velocity zones, not exercise-specific
+  [0, .5, "Absolute strength"], [.5, .75, "Accelerative strength"], [.75, 1.0, "Strength-speed"], [1.0, 1.3, "Speed-strength"], [1.3, 9, "Starting strength"]];
+const zoneOf = v => (ZONES.find(z => v >= z[0] && v < z[1]) || [0, 0, ""])[2];
+function pct1rm(ex, v) { const t = ex && ex.table; if (!t || !isFinite(v)) return NaN; // interpolate (velocity falls as %1RM rises)
+  if (v >= t[0][1]) return t[0][0] - (v - t[0][1]) / (t[0][1] - t[1][1]) * (t[1][0] - t[0][0]);
+  for (let k = 0; k < t.length - 1; k++) { const [p1, v1] = t[k], [p2, v2] = t[k + 1]; if (v <= v1 && v >= v2) return p1 + (v1 - v) / (v1 - v2) * (p2 - p1); }
+  return 100; }
+/* Load–velocity profile: linear fit of load (kg) on mean velocity; 1RM = load at the velocity-at-1RM (needs ≥2 loads, ideally far apart). */
+function lvProfile(points, v1rm) { const p = points.filter(q => q.load > 0 && q.v > 0); if (p.length < 2 || new Set(p.map(q => q.load)).size < 2) return null;
+  const mx = mean(p.map(q => q.v)), my = mean(p.map(q => q.load)); let sxy = 0, sxx = 0, syy = 0;
+  for (const q of p) { sxy += (q.v - mx) * (q.load - my); sxx += (q.v - mx) ** 2; syy += (q.load - my) ** 2; }
+  if (sxx < 1e-9) return null; const slope = sxy / sxx, icpt = my - slope * mx, r2 = sxy * sxy / (sxx * syy || 1);
+  return { slope, icpt, r2, e1rm: icpt + slope * v1rm, l0: icpt, v0: -icpt / slope, n: p.length, spread: Math.max(...p.map(q => q.load)) - Math.min(...p.map(q => q.load)) }; }
+
 function lift(c, out) {
-  const { o, A, com, fs, REFS } = c, n = c.n;
-  const track = o.liftTrack === "bar" ? i => (c.U(15, i) + c.U(16, i)) / 2 : i => (c.U(23, i) + c.U(24, i)) / 2;
-  const trackF = o.liftTrack === "bar" ? i => (c.F(15, i) + c.F(16, i)) / 2 : i => (c.F(23, i) + c.F(24, i)) / 2;
+  const { o, A, com, fs, REFS } = c, n = c.n, ex = EX[o.exercise] || EX.other;
+  const tp = o.liftTrack && o.liftTrack !== "auto" ? (o.liftTrack === "bar" ? "hand" : o.liftTrack) : ex.track;
+  const J = { shoulder: [11, 12], hand: [15, 16], hip: [23, 24] }[tp] || [23, 24];
+  const track = i => (c.U(J[0], i) + c.U(J[1], i)) / 2, trackF = i => (c.F(J[0], i) + c.F(J[1], i)) / 2;
   const s = [...Array(n).keys()].map(track), v = deriv(s, fs), win = Math.max(2, Math.round(fs * .35));
   const mins = [];
-  for (let i = 1; i < n - 1; i++) { let isMin = true; for (let k = Math.max(0, i - win); k <= Math.min(n - 1, i + win); k++) if (s[k] < s[i]) { isMin = false; break; }
+  for (let i = 0; i < n - 1; i++) { let isMin = true; for (let k = Math.max(0, i - win); k <= Math.min(n - 1, i + win); k++) if (s[k] < s[i] - 1e-6) { isMin = false; break; }
     if (!isMin) continue; const before = maxOf(s.slice(Math.max(0, i - fs * 3), i + 1)), after = maxOf(s.slice(i, Math.min(n, i + fs * 3)));
-    if (Math.min(before, after) - s[i] > .08 && (!mins.length || i - mins[mins.length - 1] > win)) mins.push(i); }
-  if (!mins.length) { c.warn.push("No repetitions found (need at least 8 cm of up-and-down movement). Film side-on with the whole body in view."); return; }
+    const rise = after - s[i], drop = before - s[i];
+    if (rise > .08 && (drop > .08 || ex.concFirst || i < win) && (!mins.length || i - mins[mins.length - 1] > win)) mins.push(i); }
+  if (!mins.length) { c.warn.push("No repetitions found (need at least 8 cm of up-and-down movement of the tracked point). Film side-on with the whole body and bar in view."); return; }
   const reps = [];
   for (const b of mins) {
-    let e = b; while (e < n - 1 && v[e + 1] > .03) e++;
-    let b0 = b; while (b0 < e && v[b0] < .03) b0++;
-    let a = b; while (a > 0 && v[a - 1] < -.03) a--;
-    const rom = s[e] - s[b], tcon = (e - b0 + 1) / fs; if (tcon <= 0) continue;
+    let b0 = b; while (b0 < Math.min(n - 1, b + fs * 2) && v[b0] < .03) b0++;     // start of the upward drive
+    let e = b0; while (e < n - 1 && v[e + 1] > .03) e++;                            // follow it to the top
+    let a = b; while (a > 0 && b - a < fs && v[a - 1] >= -.03) a--; while (a > 0 && v[a - 1] < -.03) a--;   // skip the still moment at the bottom, then follow the lowering back
+    const rom = s[e] - s[b], tcon = (e - b0 + 1) / fs; if (tcon <= 0 || rom < .05) continue;
     let fmin = Infinity, fmax = -Infinity; for (let i = b; i <= e; i++) { const f = trackF(i); fmin = Math.min(fmin, f); fmax = Math.max(fmax, f); }
     const depth = ((c.U(25, b) + c.U(26, b)) / 2) - ((c.U(23, b) + c.U(24, b)) / 2);
-    reps.push({ bottom: b, top: e, start: a, mcv: rom / tcon, pcv: maxOf(v.slice(b, e + 1)), rom, tcon, tecc: (b - a) / fs, sway: fmax - fmin,
+    const mcv = rom / tcon;
+    reps.push({ bottom: b, top: e, start: a, mcv, pcv: maxOf(v.slice(b, e + 1)), rom, tcon, tecc: (b - a) / fs, sway: fmax - fmin, zone: zoneOf(mcv), pct: pct1rm(ex, mcv),
       depth, trunk: A.trunk[b], shin: (A.L.shin[b] + A.R.shin[b]) / 2, knee: (A.L.knee[b] + A.R.knee[b]) / 2, hip: (A.L.hip[b] + A.R.hip[b]) / 2 });
   }
+  if (!reps.length) { c.warn.push("Movement found but no clean upward phase — check the exercise and track point."); return; }
   out.reps = reps; out.events = reps.map(r => ({ side: "B", td: r.bottom, to: r.top, auto: true }));
-  const best = maxOf(reps.map(r => r.mcv)), last = reps[reps.length - 1].mcv, vloss = (best - last) / best * 100;
-  metric(out, "reps", "Repetitions found", reps.length, "", { dp: 0 });
-  metric(out, "mcvBest", `Best mean concentric velocity (${o.liftTrack === "bar" ? "hands/bar" : "hip"})`, best, "m/s", { dp: 2 });
+  const best = maxOf(reps.map(r => r.mcv)), first = reps[0].mcv, last = reps[reps.length - 1].mcv, vloss = (best - last) / best * 100;
+  const tpName = { shoulder: "shoulders ≈ bar on back", hand: "hands ≈ bar", hip: "hip" }[tp];
+  out.lift = { exercise: o.exercise || "other", exName: ex.name, track: tp, best, first, last, load: o.load || null, v1rm: (REFS.liftEx && REFS.liftEx[o.exercise] && REFS.liftEx[o.exercise].v1rm) || ex.v1rm || null };
+  metric(out, "reps", `Repetitions found — ${ex.name}`, reps.length, "", { dp: 0, extra: `Tracking ${tpName}` });
+  metric(out, "mcvBest", "Best mean concentric velocity", best, "m/s", { dp: 2, extra: zoneOf(best) + " zone" });
+  metric(out, "mcvFirst", "First-rep mean velocity", first, "m/s", { dp: 2 });
   metric(out, "mcv", "Average mean concentric velocity", mean(reps.map(r => r.mcv)), "m/s", { dp: 2 });
-  metric(out, "pcv", "Average peak concentric velocity", mean(reps.map(r => r.pcv)), "m/s", { dp: 2 });
+  metric(out, "pcv", ex.ballistic ? "Average peak velocity (key measure for this lift)" : "Average peak concentric velocity", mean(reps.map(r => r.pcv)), "m/s", { dp: 2 });
   metric(out, "vloss", "Velocity loss (best → last rep)", vloss, "%", { dp: 0, ref: REFS.lift.vloss, status: grade(vloss, REFS.lift.vloss) });
+  if (ex.table) { const p = pct1rm(ex, first); metric(out, "pct1rm", "Estimated load (% of 1RM) from first-rep velocity", p, "%", { dp: 0, extra: "Group-average table — rough guide only" + (ex.note ? "; " + ex.note.toLowerCase() : "") });
+    if (o.load > 0 && isFinite(p) && p > 40) metric(out, "e1rmSingle", "Rough 1RM from this one set", o.load / (p / 100), "kg", { dp: 0, extra: "Save sets at 2+ loads for a proper load–velocity 1RM (History tab)" }); }
+  if (out.lift.v1rm) metric(out, "lastVsV1rm", "Last rep velocity vs velocity at 1RM", last, "m/s", { dp: 2, extra: `1RM is usually around ${out.lift.v1rm} m/s for this lift` });
   metric(out, "rom", "Range of motion (tracked point)", mean(reps.map(r => r.rom)) * 100, "cm", { dp: 0 });
-  metric(out, "depth", "Hip below knee at bottom (+ = below parallel)", mean(reps.map(r => r.depth)) * 100, "cm", { dp: 0 });
+  if (/squat/.test(o.exercise || "") || o.exercise === "other") metric(out, "depth", "Hip below knee at bottom (+ = below parallel)", mean(reps.map(r => r.depth)) * 100, "cm", { dp: 0 });
   metric(out, "trunk", "Trunk lean at bottom", mean(reps.map(r => r.trunk)), "°", { dp: 0 });
   metric(out, "shin", "Shin forward lean at bottom", mean(reps.map(r => r.shin)), "°", { dp: 0 });
-  metric(out, "sway", "Horizontal sway of tracked point", mean(reps.map(r => r.sway)) * 100, "cm", { dp: 1 });
-  metric(out, "tecc", "Eccentric time", mean(reps.map(r => r.tecc)), "s", { dp: 2 });
-  if (vloss > REFS.lift.vloss.hi) out.cues.push({ s: "warn", t: `Velocity dropped ${vloss.toFixed(0)}% — past the ${REFS.lift.vloss.hi}% cut-off. End the set here for speed/power work.`, d: [] });
-  const ts = mean(reps.map(r => r.trunk - r.shin));
-  if (isNum(ts) && ts > 15) out.cues.push({ s: "info", t: `Trunk leans ${ts.toFixed(0)}° more than the shin at the bottom — hip-dominant pattern. Fine for low-bar/hinge; for a quad-focused squat cue 'chest up, knees forward'.`, d: ["Heel-raised goblet squat", "Tempo front squat", "Ankle dorsiflexion mobility"] });
-  if (mean(reps.map(r => r.sway)) > .08) out.cues.push({ s: "warn", t: "Tracked point drifts more than 8 cm forward/back — check balance over mid-foot.", d: ["Pause squats", "Tempo eccentrics"] });
+  metric(out, "sway", "Forward/back drift of tracked point", mean(reps.map(r => r.sway)) * 100, "cm", { dp: 1 });
+  if (!ex.concFirst) metric(out, "tecc", "Lowering time", mean(reps.map(r => r.tecc)), "s", { dp: 2 });
+  if (vloss > REFS.lift.vloss.hi) out.cues.push({ s: "warn", t: `Velocity dropped ${vloss.toFixed(0)}% — past your ${REFS.lift.vloss.hi}% cut-off. For speed/power work end the set here; for hypertrophy work higher loss is acceptable.`, d: [] });
+  if (out.lift.v1rm && last < out.lift.v1rm + .07) out.cues.push({ s: "warn", t: `Last rep (${last.toFixed(2)} m/s) is close to the 1RM velocity for this lift (~${out.lift.v1rm} m/s) — the athlete was near failure.`, d: [] });
+  out.cues.push({ s: "info", t: `Training zone of the best rep: ${zoneOf(best)} (${best.toFixed(2)} m/s). Zones are general guides, not exercise-specific — compare each athlete with their own numbers.`, d: [] });
+  if (/squat/.test(o.exercise || "")) { const ts = mean(reps.map(r => r.trunk - r.shin));
+    if (isNum(ts) && ts > 15) out.cues.push({ s: "info", t: `Trunk leans ${ts.toFixed(0)}° more than the shin at the bottom — hip-dominant. Fine for low-bar; for a quad-focused squat cue 'chest up, knees forward'.`, d: ["Heel-raised goblet squat", "Tempo front squat", "Ankle dorsiflexion mobility"] }); }
+  if (mean(reps.map(r => r.sway)) > .08) out.cues.push({ s: "warn", t: "Tracked point drifts more than 8 cm forward/back — check balance over mid-foot and bar path.", d: ["Pause reps", "Tempo eccentrics"] });
+  if (o.exercise === "bench") c.warn.push("Bench press: film side-on at bench height. The pose model is less reliable lying down — check the Viewer skeleton follows the arms.");
+  c.warn.push("Velocity comes from body landmarks, not a sensor on the bar. Smartphone camera methods measure less accurately than linear transducers, so compare the same athlete, exercise and camera set-up over time.");
 }
 
 /* ---------- throws, strikes and kicks: kinematic sequence (3D world landmarks) ---------- */
@@ -472,6 +516,6 @@ function reversePace(cur, distM, timeS) {
   const v = distM / timeS; return { v, slAtCad: v / (cur.sf || 3), cadAtSl: v / (cur.sl || 1.5) * 60, pacePerKm: 1000 / v };
 }
 
-const API = { analyse, REF, grade, springMass, reverseSprint, reverseJump, reversePace, lowpass, fillGaps, SIDES, symIdx, mean, median };
+const API = { analyse, REF, EX, ZONES, zoneOf, pct1rm, lvProfile, grade, springMass, reverseSprint, reverseJump, reversePace, lowpass, fillGaps, SIDES, symIdx, mean, median };
 if (typeof module !== "undefined" && module.exports) module.exports = API; else root.BIO = API;
 })(typeof self !== "undefined" ? self : this);

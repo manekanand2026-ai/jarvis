@@ -30,7 +30,7 @@ $("ath").addEventListener("change", loadProfile);
 /* ---------- tabs ---------- */
 function show(t) { document.querySelectorAll("main>section").forEach(s => s.hidden = s.id !== "tab-" + t);
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === t)); window.scrollTo(0, 0);
-  if (t === "viewer") { sizeOv(); draw(); } if (t === "report") drawChart(); if (t === "history") renderTrend(); if (t === "bands") renderBands(); }
+  if (t === "viewer") { sizeOv(); draw(); } if (t === "report") drawChart(); if (t === "history") { renderTrend(); calcLV(); } if (t === "bands") renderBands(); }
 document.querySelectorAll("nav button").forEach(b => b.addEventListener("click", () => show(b.dataset.tab)));
 
 /* ---------- filming guide ---------- */
@@ -47,10 +47,24 @@ const GUIDE = {
 };
 function modeUI() { const m = $("mode").value;
   $("filmGuide").innerHTML = GUIDE[m];
-  $("wAction").hidden = !/throw|kick/.test(m); $("wTrack").hidden = m !== "lift";
+  $("wAction").hidden = !/throw|kick/.test(m); $("wTrack").hidden = $("wEx").hidden = $("wLoad").hidden = m !== "lift";
+  if (m === "lift") $("filmGuide").innerHTML = EXGUIDE[$("exercise").value] || GUIDE.lift;
   $("wSpeed").hidden = !(/sprint|distance/.test(m) && $("camera").value === "pan");
   if (/sprint|distance|lift|dropjump/.test(m)) $("view").value = "side"; if (/throw|kick/.test(m)) $("view").value = "front"; }
-$("mode").addEventListener("change", modeUI); $("camera").addEventListener("change", modeUI);
+$("mode").addEventListener("change", modeUI); $("exercise").addEventListener("change", modeUI);
+const EXGUIDE = {
+  back_squat: "<b>Back squat:</b> camera side-on at hip height, 3–4 m away, whole body and bar in view. Speed is read at the shoulders (the bar sits there). 60 fps is fine. Enter the load so Jarvis can build the load–velocity profile.",
+  front_squat: "<b>Front squat:</b> side-on at hip height, 3–4 m away. Speed is read at the shoulders (front rack). Enter the load.",
+  deadlift: "<b>Deadlift / trap-bar:</b> side-on, bar and whole body in view, camera at hip height. Speed is read at the hands. Each rep starts from the floor — that's handled.",
+  bench: "<b>Bench press:</b> camera side-on at bench height, 2–3 m away, so the arms and bar path are clear. Speed is read at the hands. Check the skeleton in the Viewer — lying down is harder for the pose model.",
+  ohp: "<b>Overhead press:</b> side-on, include the bar at lockout overhead. Speed is read at the hands.",
+  split_squat: "<b>Split squat / lunge:</b> side-on, front leg nearest the camera. Speed is read at the shoulders.",
+  hip_thrust: "<b>Hip thrust:</b> side-on at bench height. Speed is read at the hips.",
+  jump_squat: "<b>Loaded jump squat:</b> side-on, whole body and floor in view. Peak velocity is the key number. 120–240 fps if possible.",
+  clean: "<b>Clean:</b> side-on, full body and bar in view. Peak velocity of the hands ≈ peak bar speed in the pull. 120–240 fps if possible.",
+  snatch: "<b>Snatch:</b> side-on, include the bar overhead at the catch. Peak velocity of the hands ≈ peak bar speed. 120–240 fps if possible.",
+  other: "<b>Any lift:</b> side-on, whole body in view, camera still. Choose where to measure speed (shoulders, hands or hips)."
+}; $("camera").addEventListener("change", modeUI);
 $("fpsPreset").addEventListener("change", () => { const v = $("fpsPreset").value, c = v === "custom"; $("wRec").hidden = $("wPlay").hidden = !c; if (!c) { const [r, p] = v.split("/"); $("rec").value = r; $("play").value = p; } });
 
 /* ---------- video load ---------- */
@@ -122,7 +136,7 @@ $("goBtn").onclick = async () => {
 };
 function currentOpt(fps) {
   return { fps, mode: $("mode").value, view: $("view").value, camera: $("camera").value, height: num($("height").value) || 175, mass: num($("mass").value) || 70,
-    sex: $("sex").value, cutoff: num($("cutoff").value) || 0, speed: num($("speed").value) || 0, liftTrack: $("liftTrack").value, action: $("action").value,
+    sex: $("sex").value, cutoff: num($("cutoff").value) || 0, speed: num($("speed").value) || 0, liftTrack: $("liftTrack").value, exercise: $("exercise").value, load: num($("load").value) || 0, action: $("action").value,
     limb: $("mode").value === "kick" ? "leg" : "arm", ref: B.refs };
 }
 function run(events) {
@@ -220,7 +234,7 @@ function renderReport() {
   const sc = $("stepCard"), t = $("stepTbl");
   if (OUT.steps && OUT.steps.length) { sc.hidden = false; const cols = [["side", "Side", 0], ["tc", "Contact s", 3], ["tf", "Flight s", 3], ["sl", "Step m", 2], ["sf", "Freq Hz", 2], ["v", "Speed m/s", 2], ["tdd", "TD dist m", 2], ["shinTD", "Shin TD °", 0], ["kneeYield", "Knee yield °", 0], ["trunkTO", "Trunk TO °", 0], ["sepTO", "Sep TO °", 0], ["fmaxBW", "Fpeak ×BW", 2]];
     t.innerHTML = `<tr><th>#</th>${cols.map(c => `<th class="n">${c[1]}</th>`).join("")}</tr>` + OUT.steps.map((s, k) => `<tr><td><button data-go="${s.td}">${k + 1}</button></td>${cols.map(c => `<td class="n">${c[0] === "side" ? s.side : fmt(s[c[0]], c[2])}</td>`).join("")}</tr>`).join(""); }
-  else if (OUT.reps && OUT.reps.length) { sc.hidden = false; t.innerHTML = `<tr><th>Rep</th><th class="n">Mean vel m/s</th><th class="n">Peak vel</th><th class="n">ROM cm</th><th class="n">Up s</th><th class="n">Down s</th><th class="n">Hip below knee cm</th></tr>` + OUT.reps.map((r, k) => `<tr><td><button data-go="${r.bottom}">${k + 1}</button></td><td class="n">${fmt(r.mcv)}</td><td class="n">${fmt(r.pcv)}</td><td class="n">${fmt(r.rom * 100, 0)}</td><td class="n">${fmt(r.tcon)}</td><td class="n">${fmt(r.tecc)}</td><td class="n">${fmt(r.depth * 100, 0)}</td></tr>`).join(""); }
+  else if (OUT.reps && OUT.reps.length) { sc.hidden = false; t.innerHTML = `<tr><th>Rep</th><th class="n">Mean vel m/s</th><th class="n">Peak vel</th><th class="n">ROM cm</th><th class="n">Up s</th><th class="n">Down s</th><th class="n">Hip below knee cm</th><th>Zone</th><th class="n">≈ %1RM</th></tr>` + OUT.reps.map((r, k) => `<tr><td><button data-go="${r.bottom}">${k + 1}</button></td><td class="n">${fmt(r.mcv)}</td><td class="n">${fmt(r.pcv)}</td><td class="n">${fmt(r.rom * 100, 0)}</td><td class="n">${fmt(r.tcon)}</td><td class="n">${fmt(r.tecc)}</td><td class="n">${fmt(r.depth * 100, 0)}</td><td class="note">${esc(r.zone)}</td><td class="n">${fmt(r.pct, 0)}</td></tr>`).join(""); }
   else sc.hidden = true;
   // chart choices
   const ch = [["knee", "Knee angle L/R"], ["hip", "Hip angle L/R"], ["thigh", "Thigh angle L/R (swing / retraction)"], ["ankle", "Ankle L/R"], ["trunk", "Trunk lean"], ["com", "Centre of mass height"], ["comv", "Centre of mass speed"], ["elbow", "Elbow L/R"]];
@@ -239,8 +253,11 @@ function lineChart(cv, series, opts = {}) {
   for (let k = 0; k <= 4; k++) { const v = lo + (hi - lo) * k / 4, y = Y(v); x.beginPath(); x.moveTo(pad.l, y); x.lineTo(pad.l + W, y); x.stroke(); x.fillText(v.toFixed(Math.abs(hi - lo) < 5 ? 2 : 0), 4 * d, y + 4 * d); }
   if (opts.xlab) x.fillText(opts.xlab, pad.l, cv.height - 6 * d);
   if (opts.mark != null) { x.strokeStyle = "#e6f1ff55"; x.beginPath(); x.moveTo(X(opts.mark), pad.t); x.lineTo(X(opts.mark), pad.t + H); x.stroke(); }
-  series.forEach((s, k) => { x.strokeStyle = s.c; x.lineWidth = 2 * d; x.beginPath(); let st = false; s.y.forEach((v, i) => { if (!isFinite(v)) { st = false; return; } st ? x.lineTo(X(i), Y(v)) : x.moveTo(X(i), Y(v)); st = true; }); x.stroke();
-    x.fillStyle = s.c; x.fillText(s.name, pad.l + 8 * d + k * 110 * d, pad.t + 12 * d); });
+  let lx = pad.l + 8 * d;
+  series.forEach(s => { x.strokeStyle = s.c; x.fillStyle = s.c; x.lineWidth = 2 * d;
+    if (s.dots) s.y.forEach((v, i) => { if (isFinite(v)) { x.beginPath(); x.arc(X(i), Y(v), 5 * d, 0, 7); x.fill(); } });
+    else { x.beginPath(); let st = false; s.y.forEach((v, i) => { if (!isFinite(v)) { st = false; return; } st ? x.lineTo(X(i), Y(v)) : x.moveTo(X(i), Y(v)); st = true; }); x.stroke(); }
+    x.fillText(s.name, lx, pad.t + 12 * d); lx += x.measureText(s.name).width + 16 * d; });
 }
 function drawChart() {
   if (!OUT || $("tab-report").hidden) return; const k = $("chartSel").value, A = OUT.angles, cv = $("chart");
@@ -274,7 +291,8 @@ $("jsonIn").addEventListener("change", async e => { const f = e.target.files[0];
 $("saveBtn").onclick = () => { if (!OUT) return; const a = OUT.ath; if (a.id !== "me" && !$("consent").checked) return toast("Tick video consent for this athlete first");
   B.sessions.push({ id: Date.now().toString(36), athleteId: a.id, athleteName: a.name, date: OUT.date, mode: OUT.opt.mode, fps: OUT.fps, opt: { view: OUT.opt.view, camera: OUT.opt.camera, height: OUT.opt.height, mass: OUT.opt.mass },
     metrics: OUT.metrics.filter(m => isFinite(m.value)).map(m => ({ key: m.key, label: m.label, value: +(+m.value).toFixed(4), unit: m.unit, dp: m.dp, status: m.status, L: isFinite(m.L) ? +m.L.toFixed(4) : null, R: isFinite(m.R) ? +m.R.toFixed(4) : null, text: m.text })),
-    cues: OUT.cues.map(c => ({ s: c.s, t: c.t })), warnings: OUT.warnings });
+    cues: OUT.cues.map(c => ({ s: c.s, t: c.t })), warnings: OUT.warnings, lift: OUT.lift || null });
+  if (OUT.lift && !OUT.lift.load) toast("Saved — add the load next time so it counts towards the 1RM profile");
   persist(); renderHistory(); toast("Saved to history"); };
 
 /* ---------- reverse engineering ---------- */
@@ -329,10 +347,12 @@ function parseTime(s) { s = String(s || "").trim(); if (!s) return NaN; const p 
 function mySessions() { return B.sessions.filter(s => s.athleteId === $("ath").value).sort((a, b) => b.date.localeCompare(a.date)); }
 function keyNums(s) { return s.metrics.filter(m => m.status && m.status !== "info").slice(0, 3).map(m => `${m.label.split(" (")[0]} ${m.text || fmt(m.value, m.dp ?? 2)}${m.text ? "" : " " + (m.unit || "")}`).join(" · ") || s.metrics.slice(0, 3).map(m => `${m.label.split(" (")[0]} ${fmt(m.value, m.dp ?? 2)}`).join(" · "); }
 function renderHistory() { const list = mySessions();
-  $("hTbl").tBodies[0].innerHTML = list.map(s => `<tr><td><input type="checkbox" data-c="${s.id}"></td><td>${new Date(s.date).toLocaleDateString("en-AU")}</td><td>${MODE_NAME[s.mode]}</td><td class="note">${esc(keyNums(s))}</td><td><button data-d="${s.id}" aria-label="Delete">✕</button></td></tr>`).join("") || `<tr><td colspan="5" class="note">No saved analyses for this athlete yet.</td></tr>`;
+  $("hTbl").tBodies[0].innerHTML = list.map(s => `<tr><td><input type="checkbox" data-c="${s.id}"></td><td>${new Date(s.date).toLocaleDateString("en-AU")}</td><td>${MODE_NAME[s.mode]}${s.lift ? `<br><span class="note">${esc(s.lift.exName)}${s.lift.load ? " · " + s.lift.load + " kg" : ""}</span>` : ""}</td><td class="note">${esc(keyNums(s))}</td><td><button data-d="${s.id}" aria-label="Delete">✕</button></td></tr>`).join("") || `<tr><td colspan="5" class="note">No saved analyses for this athlete yet.</td></tr>`;
+  renderLV();
   const modes = [...new Set(list.map(s => s.mode))]; $("trMode").innerHTML = modes.map(m => `<option value="${m}">${MODE_NAME[m]}</option>`).join(""); trMetrics(); }
 function trMetrics() { const ss = mySessions().filter(s => s.mode === $("trMode").value), keys = new Map(); ss.forEach(s => s.metrics.forEach(m => !m.text && keys.set(m.key, m.label)));
-  $("trMetric").innerHTML = [...keys].map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join(""); renderTrend(); }
+  $("trMetric").innerHTML = [...keys].map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("");
+  const pref = ["mcvBest", "v", "h", "rsi", "tc", "pk0"].find(k => keys.has(k)); if (pref) $("trMetric").value = pref; renderTrend(); }
 $("trMode").addEventListener("change", trMetrics); $("trMetric").addEventListener("change", renderTrend);
 function renderTrend() { if ($("tab-history").hidden) return; const ss = mySessions().filter(s => s.mode === $("trMode").value).reverse(), k = $("trMetric").value;
   const y = ss.map(s => (s.metrics.find(m => m.key === k) || {}).value ?? NaN); if (y.filter(isFinite).length) lineChart($("trChart"), [{ name: ($("trMetric").selectedOptions[0] || {}).text || k, y, c: "#3fdcff" }], { xlab: ss.length ? `${new Date(ss[0].date).toLocaleDateString("en-AU")} → ${new Date(ss[ss.length - 1].date).toLocaleDateString("en-AU")}` : "" }); }
@@ -343,6 +363,27 @@ $("cmpBtn").onclick = () => { const ids = [...document.querySelectorAll("[data-c
     const ch = x && y && isFinite(x.value) && isFinite(y.value) ? y.value - x.value : NaN; return `<tr><td>${esc(m.label)}</td><td class="n">${x ? x.text || fmt(x.value, m.dp ?? 2) : "–"}</td><td class="n">${y ? y.text || fmt(y.value, m.dp ?? 2) : "–"}</td><td class="n">${isFinite(ch) ? (ch >= 0 ? "+" : "") + fmt(ch, m.dp ?? 2) + " " + (m.unit || "") : ""}</td></tr>`; }).join("");
   $("cmpCard").hidden = false; };
 $("expAll").onclick = () => dl(new Blob([JSON.stringify(B, null, 1)], { type: "application/json" }), `jarvis-biomech-backup-${new Date().toISOString().slice(0, 10)}.json`);
+
+
+/* ---------- load–velocity profile ---------- */
+function renderLV() { const ss = mySessions().filter(s => s.lift && s.lift.load > 0), exs = [...new Set(ss.map(s => s.lift.exercise))], keep = $("lvEx").value;
+  $("lvEx").innerHTML = exs.length ? exs.map(e => `<option value="${e}">${esc(BIO.EX[e] ? BIO.EX[e].name : e)}</option>`).join("") : `<option value="">No lifts saved with a load yet</option>`;
+  if (exs.includes(keep)) $("lvEx").value = keep; const ex = BIO.EX[$("lvEx").value];
+  if (!$("lvV").value || $("lvV").dataset.ex !== $("lvEx").value) { $("lvV").value = (B.refs.liftEx && B.refs.liftEx[$("lvEx").value] && B.refs.liftEx[$("lvEx").value].v1rm) || (ex && ex.v1rm) || ""; $("lvV").dataset.ex = $("lvEx").value; }
+  calcLV(); }
+function calcLV() { const exk = $("lvEx").value, days = num($("lvDays").value) || 9999, since = Date.now() - days * 864e5;
+  const ss = mySessions().filter(s => s.lift && s.lift.load > 0 && s.lift.exercise === exk && new Date(s.date).getTime() >= since);
+  const pts = ss.map(s => ({ load: s.lift.load, v: s.lift.first || s.lift.best, date: s.date })), v1 = num($("lvV").value);
+  if (!pts.length) { $("lvOut").innerHTML = `<p class="note">Analyse a lift with "Load on bar" filled in, then Save to history.</p>`; lineChart($("lvChart"), [], {}); return; }
+  const fit = BIO.lvProfile(pts, v1);
+  $("lvOut").innerHTML = `<table><tr><th>Date</th><th class="n">Load kg</th><th class="n">First-rep velocity m/s</th></tr>${pts.map(p => `<tr><td>${new Date(p.date).toLocaleDateString("en-AU")}</td><td class="n">${p.load}</td><td class="n">${fmt(p.v)}</td></tr>`).join("")}</table>` +
+    (fit ? `<div class="guide"><b>Estimated 1RM: ${fit.e1rm.toFixed(0)} kg</b> (load at ${v1} m/s). Fit R² ${fit.r2.toFixed(2)} from ${fit.n} sets spanning ${fit.spread.toFixed(0)} kg.${fit.r2 < .9 ? " <b>Low R² — re-film or add sets before trusting this.</b>" : ""}${fit.spread < 30 ? " Loads are close together — add a lighter or heavier set for a better estimate." : ""}<br>Each 0.1 m/s ≈ ${Math.abs(fit.slope * .1).toFixed(1)} kg for this athlete.</div>` : `<p class="note">Need sets at 2 or more different loads.</p>`);
+  const xs = pts.map(p => p.v); if (fit) { const vmin = Math.min(v1, ...xs) - .05, vmax = Math.max(...xs) + .05, N = 30, line = [], dots = [];
+    const grid = [...Array(N + 1).keys()].map(k => vmin + (vmax - vmin) * k / N);
+    grid.forEach(g => { line.push(fit.icpt + fit.slope * g); const hit = pts.find(p => Math.abs(p.v - g) <= (vmax - vmin) / N / 2); dots.push(hit ? hit.load : NaN); });
+    lineChart($("lvChart"), [{ name: "Fitted line (load vs velocity)", y: line, c: "#3fdcff" }, { name: "Your sets", y: dots, c: "#ffc46b", dots: true }], { xlab: `velocity ${vmin.toFixed(2)} → ${vmax.toFixed(2)} m/s` }); } }
+$("lvEx").addEventListener("change", renderLV); $("lvDays").addEventListener("input", calcLV);
+$("lvV").addEventListener("change", () => { const e = $("lvEx").value, v = num($("lvV").value); if (e && v > 0) { B.refs.liftEx = B.refs.liftEx || {}; B.refs.liftEx[e] = { v1rm: v }; persist(); } calcLV(); });
 
 /* ---------- reference bands ---------- */
 const BMODES = { sprint_maxv: "Sprint max velocity", sprint_accel: "Sprint acceleration", distance: "Running economy", jump: "Jumps", lift: "Lift", general: "Symmetry" };
