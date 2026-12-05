@@ -100,6 +100,14 @@ Video biomechanics on the phone. Open from the "Biomech Lab →" link in the Jar
 - **📌 Add this frame to report** (Viewer): pins any video frame, marked up the same way, into Key positions.
 - Key-position stills, photo checks and pinned frames all use one renderer on the real image, cropped around the athlete; Export full data keeps the marked stills.
 
+### Biomech Lab v3.3 (6 Dec 2026) — full report on real-world clips + reference scales
+- Fixes the empty report: on clips with many missing frames (athlete hidden/blurred, panning, 60 fps) v3.1/v3.2 found no start and showed ~1 value. Start detection now bridges gaps, and every angle is read from the nearest frame where the athlete is really seen.
+- First movement found from any-direction movement away from 'set', scaled to the clip's own jitter (exact on clean clips).
+- Low-quality clips keep the full report (grades, cues, plan), marked "≈ low confidence" instead of being wiped.
+- Reference scale bars on every banded measurement, on each still and in the training plan (green target, amber watch, red work-on, marker = athlete).
+- Guide bands added for set/block-exit angles (front/rear hip, trunk, push-off, front knee at exit). Guide bands never show "work on" because no single best set position exists.
+- Stills: starting block position ('On your marks'), set, rear foot off, block exit, then steps 1–3 at touchdown, mid-stance, toe-off and flight, then a later step.
+
 ### Biomech Lab v3.2 (5 Dec 2026) — test-and-fix release
 - Contact times: edges now come from foot height, so fixed-camera block/acceleration clips no longer read contacts ~20 ms short (now within 1 frame of truth).
 - Block start: a clip that begins after the gun now says so and still analyses every step (no more 0-second block times).

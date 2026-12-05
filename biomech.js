@@ -313,6 +313,14 @@ $("evReset").onclick = () => { if (!OUT) return; run(); toast("Back to automatic
 
 /* ---------- report ---------- */
 function refTxt(r) { if (!r) return ""; return `${r.lo}–${r.hi}${r.unit && r.unit !== "ratio" ? " " + r.unit : ""}`; }
+/* reference scale: red = work on, amber = watch, green = target band, marker = this athlete */
+function scaleBar(m, wide) { const r = m && m.ref, v = m && m.value; if (!r || !isFinite(v) || !isFinite(r.lo) || !isFinite(r.hi) || m.status === "implaus") return "";
+  const sp = Math.max(r.hi - r.lo, 1e-6); let a = r.lo - sp, b = r.hi + sp; a = Math.min(a, v - sp * .1); b = Math.max(b, v + sp * .1);
+  const P = x => Math.max(0, Math.min(100, (x - a) / (b - a) * 100)), seg = (x0, x1, c) => `<i class="sz ${c}" style="left:${P(x0).toFixed(1)}%;width:${(P(x1) - P(x0)).toFixed(1)}%"></i>`;
+  const lo = r.better === "lower" ? "ok" : r.guide ? "warn" : null, hi = r.better === "higher" ? "ok" : r.guide ? "warn" : null, dp = m.dp ?? 2, f = x => fmt(x, Math.abs(x) >= 20 ? 0 : dp);
+  return `<div class="scale${wide ? " wide" : ""}" role="img" aria-label="${esc(m.label)}: ${f(v)} against target ${refTxt(r)}">
+    ${seg(a, r.lo - sp * .5, lo || "bad")}${seg(r.lo - sp * .5, r.lo, lo || "warn")}${seg(r.lo, r.hi, "ok")}${seg(r.hi, r.hi + sp * .5, hi || "warn")}${seg(r.hi + sp * .5, b, hi || "bad")}
+    <b class="sm ${m.status || "info"}" style="left:${P(v).toFixed(1)}%"><em>${f(v)}</em></b><span class="st" style="left:${P(r.lo).toFixed(1)}%">${f(r.lo)}</span><span class="st" style="left:${P(r.hi).toFixed(1)}%">${f(r.hi)}</span></div>`; }
 function renderReport() {
   const o = OUT.opt, a = OUT.ath, cnt = { ok: 0, warn: 0, bad: 0 }; OUT.metrics.forEach(m => cnt[m.status] != null && cnt[m.status]++);
   const graded = OUT.metrics.filter(m => m.status === "ok" || m.status === "warn" || m.status === "bad"), score = graded.length ? Math.round(graded.reduce((s, m) => s + (m.status === "ok" ? 1 : m.status === "warn" ? .5 : 0), 0) / graded.length * 100) : null;
@@ -323,14 +331,14 @@ function renderReport() {
     cod: o.view === "side" ? ["vin", "adec", "vout", "codT"] : ["kvrPlant", "latLean", "ffctc", "ffcknee"], any: [] }[o.mode] || [];
   let kp = KP.map(k => OUT.metrics.find(m => m.key === k)).filter(Boolean); if (kp.length < 2) kp = OUT.metrics.filter(m => isFinite(m.value) && !m.minor).slice(0, 4);
   const Q = OUT.quality || { score: null, level: "good", reliable: true, reasons: [] }, unrel = !Q.reliable;
-  const lever = unrel ? null : (OUT.cues.find(c => c.s === "bad") || OUT.cues.find(c => c.s === "warn"));
+  const lever = OUT.cues.filter(c => !/^Low-confidence clip/.test(c.t)).find(c => c.s === "bad") || OUT.cues.find(c => c.s === "warn" && !/^Low-confidence clip/.test(c.t));
   const qcol = { good: "ok", fair: "warn", poor: "bad" }[Q.level];
   const C = 2 * Math.PI * 52, dash = score == null ? 0 : C * score / 100, col = score == null ? "#3fdcff" : score >= 75 ? "#4be39a" : score >= 50 ? "#ffc46b" : "#ff6f5c";
-  const hero = `<div class="hero"><div class="ring" role="img" aria-label="Technique index ${score ?? "not graded"}"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="52" stroke="rgba(120,160,210,.15)" stroke-width="10" fill="none"/><circle cx="60" cy="60" r="52" stroke="${col}" stroke-width="10" fill="none" stroke-linecap="round" stroke-dasharray="${dash} ${C}" style="filter:drop-shadow(0 0 6px ${col})"/></svg><div class="v"><b>${unrel ? "—" : score ?? "—"}</b><span>${unrel ? "Not reliable" : score == null ? "No bands" : "Technique index"}</span></div></div>
+  const hero = `<div class="hero"><div class="ring" role="img" aria-label="Technique index ${score ?? "not graded"}"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="52" stroke="rgba(120,160,210,.15)" stroke-width="10" fill="none"/><circle cx="60" cy="60" r="52" stroke="${col}" stroke-width="10" fill="none" stroke-linecap="round" stroke-dasharray="${dash} ${C}" style="filter:drop-shadow(0 0 6px ${col})"/></svg><div class="v"><b>${score ?? "—"}</b><span>${score == null ? "No bands" : unrel ? "Low confidence" : "Technique index"}</span></div></div>
     <div><div class="note" style="letter-spacing:.14em;text-transform:uppercase">${esc(o.event && EVNAME[o.event] && o.event !== "GEN" ? EVNAME[o.event] + " · " : "")}${esc(MODE_NAME[o.mode])}</div><div style="font-size:24px;font-weight:800;line-height:1.2">${esc(a.name)}</div>
     <div class="note">${new Date(OUT.date).toLocaleString("en-AU")} · ${OUT.n} frames @ ${fmt(OUT.fps, 0)} fps</div>
     <div class="chips"><span class="tag ${qcol}">Data quality ${Q.score ?? "–"}/100 · ${Q.level}</span></div></div></div>
-    ${unrel ? `<div class="unrel"><b>Not reliable — don't use these numbers for training decisions.</b><ul>${Q.reasons.map(r => `<li>${esc(r)}</li>`).join("")}</ul><span>Re-film: fixed tripod, side-on at hip height, slow motion 120–240 fps, only the athlete in frame, then tap 👤 Pick the athlete.</span></div>` : ""}
+    ${unrel ? `<div class="unrel"><b>Low-confidence clip — full report shown, marked ≈. Confirm with a re-film before changing training.</b><ul>${Q.reasons.map(r => `<li>${esc(r)}</li>`).join("")}</ul><span>Re-film: fixed tripod, side-on at hip height, slow motion 120–240 fps, only the athlete in frame, start in 'set', keep filming 6–8 steps.</span></div>` : ""}
     <div class="kpis">${kp.map(m => `<div class="kpi ${m.status || ""}"><small>${esc(m.label.split(" (")[0])}</small><b>${m.text ? esc(m.text) : fmt(m.value, m.dp ?? 2)}<i>${m.text ? "" : esc(m.unit || "")}</i></b></div>`).join("")}</div>
     ${lever ? `<div class="lever"><b>Biggest lever:</b> ${esc(lever.t)}</div>` : ""}`;
   $("repHead").innerHTML = hero + `<h2 style="margin-top:16px">Details</h2><div class="note">${new Date(OUT.date).toLocaleString("en-AU")} · ${OUT.n} frames at ${fmt(OUT.fps, 0)} fps · smoothing ${fmt(OUT.cutoff, 1)} Hz · ${o.view} view, ${o.camera === "pan" ? "panning" : "fixed"} camera · height ${o.height} cm, mass ${o.mass} kg</div>
@@ -339,9 +347,9 @@ function renderReport() {
   const small = matchMedia("(max-width:520px)").matches;
   $("mTbl").tBodies[0].innerHTML = OUT.metrics.filter(m => (!m.minor || o.mode === "any") && (isFinite(m.value) || m.text)).map(m => {
     const lbl = `${esc(m.label)}${m.extra ? `<br><span class="note">${esc(m.extra)}</span>` : ""}${m.ref && m.ref.note ? `<br><span class="note">${esc(m.ref.note)}</span>` : ""}`;
-    const val = `<b>${m.text ? esc(m.text) : fmt(m.value, m.dp ?? 2)}</b> ${m.text ? "" : esc(m.unit || "")}`, tag = m.status && m.status !== "info" ? `<span class="tag ${m.status}">${{ ok: "OK", warn: "Watch", bad: "Work on", implaus: "Check" }[m.status]}</span>` : "";
-    if (small) return `<tr><td class="ml">${lbl}</td><td class="mv n">${val}</td><td class="mx"><span>${isFinite(m.L) ? "L " + fmt(m.L, m.dp ?? 2) : ""}</span><span>${isFinite(m.R) ? "R " + fmt(m.R, m.dp ?? 2) : ""}</span><span>${isFinite(m.sym) ? "diff " + fmt(m.sym, 0) + "%" : ""}</span><span>${m.ref ? "ref " + refTxt(m.ref) : ""}</span></td><td class="ms">${tag}</td></tr>`;
-    return `<tr><td>${lbl}</td><td class="n">${val}</td><td class="n">${fmt(m.L, m.dp ?? 2)}</td><td class="n">${fmt(m.R, m.dp ?? 2)}</td><td class="n">${isFinite(m.sym) ? fmt(m.sym, 0) + "%" : ""}</td><td class="n note">${refTxt(m.ref)}</td><td>${tag}</td></tr>`; }).join("");
+    const val = `<b>${m.text ? esc(m.text) : fmt(m.value, m.dp ?? 2)}</b> ${m.text ? "" : esc(m.unit || "")}`, tag = m.status && m.status !== "info" ? `<span class="tag ${m.status}">${{ ok: "OK", warn: "Watch", bad: "Work on", implaus: "Check" }[m.status]}${m.lowConf ? " ≈" : ""}</span>` : "";
+    if (small) return `<tr><td class="ml">${lbl}</td><td class="mv n">${val}</td><td class="mx"><span>${isFinite(m.L) ? "L " + fmt(m.L, m.dp ?? 2) : ""}</span><span>${isFinite(m.R) ? "R " + fmt(m.R, m.dp ?? 2) : ""}</span><span>${isFinite(m.sym) ? "diff " + fmt(m.sym, 0) + "%" : ""}</span><span>${m.ref ? "ref " + refTxt(m.ref) : ""}</span>${scaleBar(m, true)}</td><td class="ms">${tag}</td></tr>`;
+    return `<tr><td>${lbl}</td><td class="n">${val}</td><td class="n">${fmt(m.L, m.dp ?? 2)}</td><td class="n">${fmt(m.R, m.dp ?? 2)}</td><td class="n">${isFinite(m.sym) ? fmt(m.sym, 0) + "%" : ""}</td><td class="note refc">${refTxt(m.ref)}${scaleBar(m)}</td><td>${tag}</td></tr>`; }).join("");
   $("cues").innerHTML = (OUT.cues.length ? OUT.cues : [{ s: "info", t: "No automatic cues for this movement — use the curves and joint table." }]).map(c => `<div class="cue ${c.s}">${esc(c.t)}${c.d && c.d.length ? `<ul>${c.d.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}</div>`).join("")
     + (OUT.joints ? `<h2 style="margin-top:14px">Joint ranges</h2><div class="scroll"><table><tr><th>Joint</th><th class="n">L min–max</th><th class="n">R min–max</th><th class="n">Peak speed L/R (°/s)</th></tr>${["hip", "knee", "ankle", "shoulder", "elbow"].map(j => { const l = OUT.joints.find(r => r.joint === j && r.side === "L"), r = OUT.joints.find(r => r.joint === j && r.side === "R"); return `<tr><td>${j}</td><td class="n">${fmt(l.min, 0)}–${fmt(l.max, 0)}°</td><td class="n">${fmt(r.min, 0)}–${fmt(r.max, 0)}°</td><td class="n">${fmt(l.wmax, 0)} / ${fmt(r.wmax, 0)}</td></tr>`; }).join("")}</table></div>` : "");
   renderPlan(); kfShow();
@@ -391,12 +399,11 @@ function drawChart() {
 
 /* ---------- training plan ---------- */
 function renderPlan() { const card = $("planCard"), P = OUT.plan || [];
-  if (!OUT.quality || !OUT.quality.reliable) { card.hidden = false; $("plan").innerHTML = `<p class="note">No training plan from this clip — the data isn't reliable enough. Re-film and analyse again.</p>`; return; }
   if (!P.length) { card.hidden = false; $("plan").innerHTML = `<p class="note">No weaknesses against the current bands for this movement. Keep the current programme and re-test in the recovery/test week.</p>`; return; }
-  card.hidden = false;
-  $("plan").innerHTML = P.map((p, k) => `<div class="pl">
+  card.hidden = false; const low = OUT.quality && OUT.quality.lowConf;
+  $("plan").innerHTML = (low ? `<div class="warnbox">⚠ Based on a low-confidence clip — use as a starting point and confirm with a re-film.</div>` : "") + P.map((p, k) => `<div class="pl">
     <div class="plh"><span class="pn">${k + 1}</span><div><b>${esc(p.weakness)}</b><div class="note">Now ${fmt(p.now, p.dp ?? 2)}${esc(p.unit || "")}${p.ref ? ` · target ${refTxt(p.ref)}` : ""} · <span class="tag ${p.priority === 1 ? "bad" : "warn"}">${p.priority === 1 ? "Priority" : "Next"}</span></div></div></div>
-    <p class="note" style="margin:6px 0 8px">${esc(p.why)}</p>
+    ${scaleBar({ value: p.now, ref: p.ref, dp: p.dp, status: p.priority === 1 ? "bad" : "warn", label: p.weakness }, true)}<p class="note" style="margin:6px 0 8px">${esc(p.why)}</p>
     <div class="chips"><span class="tag">Impact: ${esc(p.impact || "Medium")}</span>${p.muscles ? `<span class="tag">💪 ${esc(p.muscles)}</span>` : ""}</div>
     <div class="scroll"><table class="pt"><tr><th>Session</th><th>Dose</th><th>Cue</th></tr>${p.sessions.map(s => `<tr><td><b>${esc(s.name)}</b></td><td>${esc(s.dose)}</td><td class="note">${esc(s.cue)}</td></tr>`).join("")}</table></div>
     <div class="note" style="margin-top:6px">📅 ${esc(p.freq)} · 🎯 Re-test: ${esc(p.retest)}</div></div>`).join("") +
@@ -429,11 +436,11 @@ function kfSpecs() {
     const rest = ST.slice(firstN), last = rest.filter(x => isFinite(x.tf)).slice(-1)[0] || rest.slice(-1)[0];
     if (last) { const k = ST.indexOf(last); stepFrames(last, k, mode === "sprint_block" ? {} : RF, `Later running — step ${k + 1} of ${ST.length}`, true); } };
   if (mode === "sprint_block" && OUT.block) { const b = OUT.block, F = S[b.front], R = S[b.rear], ph = "Block phase";
-    if (b.marks >= 0) add(b.marks, "'On your marks'", [I("ang", R.hip, R.kn, R.an, sv(incK(b.rear, b.marks), "°"), "Rear knee"), I("ang", F.hip, F.kn, F.an, sv(incK(b.front, b.marks), "°"), "Front knee"), I("seg", "hipM", "shM", "h", sv(AN.trunk[b.marks] - 90, "°"), "Trunk")], ph);
+    if (b.marks >= 0) add(b.marks, "Starting block position ('On your marks')", [I("ang", R.hip, R.kn, R.an, sv(incK(b.rear, b.marks), "°"), "Rear knee"), I("ang", F.hip, F.kn, F.an, sv(incK(b.front, b.marks), "°"), "Front knee"), I("seg", "hipM", "shM", "h", sv(AN.trunk[b.marks] - 90, "°"), "Trunk")], ph);
     add(b.set, "'Set' position", [ang("rearKneeSet", R.hip, R.kn, R.an, "Rear knee"), ang("frontKneeSet", F.hip, F.kn, F.an, "Front knee"), ang("frontHipSet", "shM", F.hip, F.kn, "Front hip"), seg("trunkSet", "hipM", "shM", "h", "Trunk")], ph);
     if (b.rearOff >= 0) add(b.rearOff, "Rear foot leaves the block", [I("ang", F.hip, F.kn, F.an, sv(incK(b.front, b.rearOff), "°"), "Front knee"), I("seg", "hipM", "shM", "h", sv(90 - AN.trunk[b.rearOff], "°"), "Trunk"), I("ang", "knL", "hipM", "knR", sv(Math.abs(AN.sep[b.rearOff]), "°"), "Thigh split")], ph);
     add(b.frontOff, "Block exit (front foot off)", [seg("pushAng", F.toe, "com", "h", "Push-off"), seg("trunkExit", "hipM", "shM", "h", "Trunk"), ang("frontKneeExit", F.hip, F.kn, F.an, "Front knee")], ph);
-    stepsSeq(RA.sprint_accel || {}, 4, false, "First 4 steps — acceleration"); }
+    stepsSeq(RA.sprint_accel || {}, 3, true, "First 3 steps — acceleration"); }
   else if (/sprint_block|sprint_accel|sprint_maxv|distance/.test(mode) && OUT.steps && OUT.steps.length) stepsSeq(RA[mode === "sprint_block" ? "sprint_accel" : mode] || {}, mode === "sprint_block" ? 4 : 2, mode !== "sprint_block", /sprint_accel|sprint_block/.test(mode) ? "Acceleration steps" : mode === "sprint_maxv" ? "Max-velocity steps" : "Running steps");
   else if (mode === "jump" && OUT.jump) { const N = S[OUT.near];
     add(OUT.jump.bottom, "Bottom of countermovement", [ang("kneeBot", N.hip, N.kn, N.an, "Knee"), ang("hipBot", N.sh, N.hip, N.kn, "Hip"), seg("trunkBot", "hipM", "shM", "v", "Trunk"), o.view !== "side" ? ang("kvr", "knL", "hipM", "knR", "Knees") : null]);
@@ -449,7 +456,7 @@ function kfSpecs() {
   else if (mode === "racewalk" && OUT.steps && OUT.steps.length) { const st = OUT.steps[0], T = S[st.side]; add(st.td, "First contact", [ang("rwKneeTD", T.hip, T.kn, T.an, "Knee")]); }
   else if (mode === "throw" && OUT.release != null) { add(OUT.release, "Release", []); }
   else { const ev = (OUT.events || []).slice(-1)[0]; add(ev ? ev.td : Math.round(OUT.n / 2), "Key moment", []); }
-  return specs.slice(0, 18);
+  return specs.slice(0, 24);
 }
 function ptOf(id, i) { const X = OUT.X, Y = OUT.Y, mid = (a, b) => [(X[a][i] + X[b][i]) / 2, (Y[a][i] + Y[b][i]) / 2];
   if (id === "hipM") return mid(23, 24); if (id === "shM") return mid(11, 12); if (id === "com") return [OUT.com.x[i], OUT.com.y[i]];
@@ -517,7 +524,7 @@ async function keyframes() {
   }
   if (tok !== kfToken) return; kfShow(); if (haveVid) goFrame(keep);
 }
-function startTimeline() { if (!OUT || !OUT.block) return ""; const b = OUT.block, fs = OUT.fps, ms = i => Math.round((i - b.onset) / fs * 1000), ST = OUT.steps || [];
+function startTimeline() { if (!OUT || !OUT.block || OUT.block.onset < 0) return OUT && OUT.block ? `<p class="note">Block timing couldn't be measured in this clip (athlete missing around the gun) — 'set' and the steps are shown below.</p>` : ""; const b = OUT.block, fs = OUT.fps, ms = i => Math.round((i - b.onset) / fs * 1000), ST = OUT.steps || [];
   const ev = []; if (b.marks >= 0) ev.push(["On your marks", ms(b.marks), b.marks]); ev.push(["Set (last still frame)", ms(b.set), b.set], ["First movement", 0, b.onset]);
   if (b.rearOff >= 0) ev.push(["Rear foot off", ms(b.rearOff), b.rearOff]); ev.push(["Block exit", ms(b.frontOff), b.frontOff]);
   ST.forEach((st, k) => ev.push([`Step ${k + 1} ${st.side} · contact ${Math.round(st.tc * 1000)} ms${isFinite(st.tf) ? ` · flight ${Math.round(st.tf * 1000)} ms` : ""}`, ms(st.td), st.td]));
@@ -528,7 +535,7 @@ function kfShow() { const card = $("kfCard"); if (!card) return; if (!KF.length)
   let ph = null;
   $("kf").innerHTML = KF.map(k => { const head = k.phase && k.phase !== ph ? `<h3 class="kfph">${esc(k.phase)}</h3>` : ""; ph = k.phase || ph;
     return head + `<figure class="kff"><img src="${k.url}" alt="${esc(k.title)} with joint angles marked"><figcaption><b>${esc(k.title)}</b> ${k.items.map(it => { const m = it.m, st = m.implausible ? "implaus" : m.status || "info";
-    return `<span class="tag ${st}">${esc(it.label)} ${fmt(m.value, m.unit === "m" ? 2 : m.dp ?? 0)}${m.unit === "°" ? "°" : " " + esc(m.unit || "")}</span>`; }).join(" ")}</figcaption></figure>`; }).join("")
+    return `<span class="tag ${st}">${esc(it.label)} ${fmt(m.value, m.unit === "m" ? 2 : m.dp ?? 0)}${m.unit === "°" ? "°" : " " + esc(m.unit || "")}</span>`; }).join(" ")}${k.items.some(it => it.m && it.m.ref && isFinite(it.m.ref.lo)) ? `<div class="kfsc">${k.items.filter(it => it.m && it.m.ref && isFinite(it.m.ref.lo) && it.m.status !== "implaus").map(it => `<div class="kfs"><span>${esc(it.label)} <i class="note">${it.m.ref.guide ? "guide" : "target"} ${refTxt(it.m.ref)}</i></span>${scaleBar(Object.assign({ label: it.label }, it.m), true)}</div>`).join("")}</div>` : ""}</figcaption></figure>`; }).join("")
     + `<p class="note" style="grid-column:1/-1">Red = work on, amber = watch, green = on target, grey/blue = measured, no target. Dashed lines are the vertical/horizontal reference.</p>`; }
 
 

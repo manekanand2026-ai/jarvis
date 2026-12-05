@@ -86,12 +86,18 @@ const REF = {
     kneeTD: { lo: 12, hi: 35, unit: "°", note: "Knee bend at touchdown — very straight knee = harsh landing" },
     tcSym: { lo: 0, hi: 5, unit: "%", better: "lower" }
   },
-  sprint_block: { rearKneeSet: { lo: 90, hi: 135, unit: "°", note: "Elite range is wide; ~90° rear knee gave the highest block velocity in one study" }, frontKneeSet: { lo: 85, hi: 115, unit: "°" }, btime: { lo: .30, hi: .40, unit: "s" } },
+  sprint_block: { rearKneeSet: { lo: 90, hi: 135, unit: "°", note: "Elite range is wide; ~90° rear knee gave the highest block velocity in one study" }, frontKneeSet: { lo: 85, hi: 115, unit: "°" }, btime: { lo: .30, hi: .40, unit: "s" },
+    frontHipSet: { lo: 35, hi: 60, unit: "°", guide: true, note: "Guide range only — elite sprinters use a wide range of set positions and no single best one exists" }, rearHipSet: { lo: 70, hi: 100, unit: "°", guide: true, note: "Guide range only — elite sprinters use a wide range of set positions and no single best one exists" },
+    trunkSet: { lo: 0, hi: 25, unit: "°", guide: true, note: "Guide range only — elite sprinters use a wide range of set positions and no single best one exists. Hips a little above the shoulders is typical" },
+    pushAng: { lo: 38, hi: 55, unit: "°", guide: true, note: "Low push-off angle = force directed forward. Guide range" },
+    trunkExit: { lo: 30, hi: 55, unit: "°", guide: true, note: "Trunk stays inclined after the blocks (no popping up). Guide range" },
+    frontKneeExit: { lo: 155, hi: 180, unit: "°", guide: true, note: "Front leg close to full extension at block exit. Guide range" } },
   jump: { kvr: { lo: .8, hi: 2, unit: "ratio", better: "higher", note: "Knee/ankle width ratio (front view) — below ~0.8 = knees caving in (screening only)" } },
   lift: { vloss: { lo: 0, hi: 20, unit: "%", better: "lower", note: "Velocity loss across the set" } },
   general: { sym: { lo: 0, hi: 10, unit: "%", better: "lower", note: "Left/right difference" } }
 };
-function grade(v, r) { if (!r || !isNum(v)) return "info"; if (v >= r.lo && v <= r.hi) return "ok";
+function grade(v, r) { if (!r || !isNum(v)) return "info"; if (v >= r.lo && v <= r.hi) return "ok"; if (r.guide) return "warn";   // guide bands never say "work on"
+
   const span = Math.max(r.hi - r.lo, 1e-6), off = v < r.lo ? (r.lo - v) / span : (v - r.hi) / span;
   if (r.better === "lower" && v < r.lo) return "ok"; if (r.better === "higher" && v > r.hi) return "ok";
   return off > .5 ? "bad" : "warn"; }
@@ -171,7 +177,7 @@ function analyse(raw, opt) {
   general(ctx, out);
   applyEventRefs(ctx, out);
   quality(ctx, out);
-  if (out.quality.reliable) out.plan = buildPlan(out, mode); else out.plan = [];
+  out.plan = buildPlan(out, mode); if (out.quality.lowConf) out.plan.forEach(p => p.lowConf = true);
   if (o.view !== "side" && /sprint|distance|lift/.test(mode)) warn.push("Running and lifting metrics need a side-on camera (90° to the direction of travel).");
   if (o.camera === "pan" && /sprint|distance/.test(mode)) warn.push("Panning camera: speed and step length come from the known speed you entered; all angles and timings are still valid.");
   return out;
@@ -330,36 +336,66 @@ function blockStart(c, out) {
   // CoM motion is measured relative to the front block foot (which stays put until block exit).
   const q0 = Math.max(3, Math.round(fs * .3)), fm = s => median([...Array(Math.min(n, q0)).keys()].map(i => footLow(c, s, i).mid));
   const front = fm("L") > fm("R") ? "L" : "R", rear = front === "L" ? "R" : "L";
-  const rel = lowpass(fillGaps(com.f.map((f, i) => f - footLow(c, front, i).mid)), 6, fs), relV = deriv(rel, fs), vu = lowpass(fillGaps(com.vu.slice()), 6, fs);
+  // Missing frames (athlete hidden, blurred, other people) are bridged by interpolation for *detection* only;
+  // every angle is then read from the nearest frame where the athlete was really seen.
+  const fillAll = x => { const y = fillGaps(x, 1e9); let f = y.findIndex(isNum); if (f < 0) return y.map(() => 0); for (let i = 0; i < f; i++) y[i] = y[f];
+    for (let i = 1; i < y.length; i++) if (!isNum(y[i])) y[i] = y[i - 1]; return y; };
+  const seen = i => i >= 0 && i < n && isNum(com.f[i]) && isNum(A[front].knee[i]) && isNum(A[rear].knee[i]);
+  const snap = (i, back = true) => { if (seen(i)) return i; const lim = Math.round(fs * .2); for (let d = 1; d <= lim; d++) { const p = back ? [i - d, i + d] : [i + d, i - d]; for (const j of p) if (seen(j)) return j; } return i; };
+  const rel = lowpass(fillAll(com.f.map((f, i) => f - footLow(c, front, i).mid)), 6, fs), relV = deriv(rel, fs), vu = lowpass(fillAll(com.vu.slice()), 6, fs);
   const w1 = Math.max(2, Math.round(fs * .08)), w3 = Math.max(3, Math.round(fs * .12));
-  let drive = -1;
+  let drive = -1, how = "sustained";
   for (let i = 1; i < n - w1; i++) { let ok = true; for (let k = 0; k <= w1; k++) if (!(relV[i + k] > .5)) { ok = false; break; }
     if (ok && rel[Math.min(n - 1, i + w3)] - rel[i] > .06) { drive = i; break; } }
-  if (drive < 0) { c.warn.push("No start movement found. Begin the clip with the athlete still in the set position, filmed side-on, and keep filming until a few steps after the blocks."); return; }
+  if (drive < 0) { // fallback: the hips move clearly ahead of the front block foot
+    const base = median(rel.slice(0, q0)); for (let i = 1; i < n - 2; i++) if (rel[i] - base > .12 && rel[i + 1] - base > .12 && rel[i + 2] - base > .12) { drive = i; how = "displacement"; break; }
+    if (drive >= 0) while (drive > 1 && rel[drive - 1] - base > .03) drive--; }
+  if (drive < 0) { // last resort: report the set position and the steps without block timing
+    let best = -1, bv = Infinity; for (let i = 0; i < Math.round(n * .6); i++) if (seen(i)) { const v = Math.abs(relV[i]) + Math.abs(vu[i]); if (v < bv) { bv = v; best = i; } }
+    c.warn.push("The start movement couldn't be timed (athlete missing in too many frames around the gun). 'Set' angles and the steps are still shown — block times need a clearer clip.");
+    if (best >= 0) { out.block = { marks: -1, set: best, onset: -1, drive: -1, rearOff: -1, frontOff: -1, front, rear, partial: true };
+      const inc = (s, k, i) => 180 - A[s][k][i];
+      const M0 = (k, l, v, u, dp) => metric(out, k, l, v, u, { dp, ref: ref[k], status: grade(v, ref[k]) });
+      M0("rearKneeSet", "Rear knee angle in 'set' (180 = straight)", inc(rear, "knee", best), "°", 0); M0("frontKneeSet", "Front knee angle in 'set'", inc(front, "knee", best), "°", 0);
+      M0("frontHipSet", "Front hip angle in 'set' (trunk–thigh)", inc(front, "hip", best), "°", 0); M0("trunkSet", "Trunk to horizontal in 'set' (+ = hips above shoulders)", A.trunk[best] - 90, "°", 0); }
+    const ground = groundLine(c, ["L", "R"]); out.ground = ground; const cs = contacts(c, ground, .055 * c.legLen).filter(x => !x.edge && x.td > best + fs * .2);
+    out.events = cs.map(x => ({ side: x.side, td: x.td, to: x.to, auto: true }));
+    if (cs.length) { runningFromEvents(c, out, cs, c.REFS.sprint_accel || {}); out.steps.forEach((x, k) => x.phase = k < 4 ? "first" : "later"); }
+    return; }
+  if (how !== "sustained") c.warn.push("Start found from hip movement (frames missing around the gun) — block timings are approximate.");
   // walk back from the drive to the first movement, but never past the still 'set' hold (max 0.25 s)
   let onset = drive; const still = i => Math.hypot(relV[i], vu[i]) < .12;
-  while (onset > 1 && drive - onset < fs * .25 && !still(onset - 1)) onset--;
-  const set = Math.max(0, onset - 1);
-  if (onset < Math.max(2, fs * .08) || !still(set)) {   // no still 'set' before the drive: the clip began after the gun
+  { const cu = lowpass(fillAll(com.u.slice()), 6, fs), w0 = Math.max(0, drive - Math.round(fs * .5)), w9 = Math.max(1, drive - Math.round(fs * .3));
+    const b0 = median(rel.slice(w0, w9)), bu = median(cu.slice(w0, w9));   // 'set' baseline; first movement can be backward or upward
+    const dev = i => Math.hypot(rel[i] - b0, cu[i] - bu), nz = median(rel.slice(w0, w9).map((_, k) => dev(w0 + k)));
+    const thr = Math.max(.004, 3 * (nz || 0));                            // above this clip's own jitter in 'set'
+    while (onset > 1 && drive - onset < fs * .3 && dev(onset - 1) > thr) onset--; }
+  const set0 = Math.max(0, onset - 1);
+  const pre = relV.slice(Math.max(0, onset - Math.round(fs * .3)), onset).map(Math.abs);
+  if (onset < Math.max(2, fs * .08) || !pre.length || median(pre) > .25) {   // no still 'set' before the drive: the clip began after the gun
     c.warn.push("The clip starts after the athlete was already moving, so the 'set' position and block phase can't be measured. Start recording in 'set' (before the gun). The steps below are still analysed.");
     const ground = groundLine(c, ["L", "R"]); out.ground = ground; const cs = contacts(c, ground, .055 * c.legLen).filter(x => !x.edge);
     out.events = cs.map(x => ({ side: x.side, td: x.td, to: x.to, auto: true }));
     if (cs.length) { runningFromEvents(c, out, cs, c.REFS.sprint_accel || {}); out.steps.forEach((x, k) => x.phase = k < 4 ? "first" : "later"); }
     return; }
+  const set = snap(set0, true);
   // 'On your marks': an earlier still position with the CoM clearly lower than in 'set'
-  let marks = -1; { let j = set; while (j > 0 && still(j)) j--;               // skip the set hold
-    if (j > 2) { let lo = Infinity, li = -1; for (let i = 0; i <= j; i++) if (com.u[i] < lo) { lo = com.u[i]; li = i; } if (li >= 0 && com.u[set] - lo > .05) { marks = li; for (let i = li; i <= j; i++) if (com.u[i] < lo + .01) marks = i; } } }
-  const toeU = (s, i) => c.U(SIDES[s].toe, i), toeF = (s, i) => c.F(SIDES[s].toe, i), pan = o.camera === "pan";
-  const leave = s => { const u0 = toeU(s, set), f0s = toeF(s, set), hold = Math.max(2, Math.round(fs * .02)), thr = pan ? .04 : .05;
-    const moved = i => { const du = toeU(s, i) - u0, df = pan ? 0 : toeF(s, i) - f0s; return Math.hypot(df, du) > thr; };
+  const comU = fillAll(com.u.slice());
+  let marks = -1; { let j = set0; while (j > 0 && Math.abs(relV[j]) < .25 && Math.abs(vu[j]) < .25) j--;               // skip the set hold
+    if (j > 2) { let lo = Infinity, li = -1; for (let i = 0; i <= j; i++) if (seen(i) && com.u[i] < lo) { lo = com.u[i]; li = i; } if (li >= 0 && comU[set] - lo > .05) { marks = li; for (let i = li; i <= j; i++) if (seen(i) && com.u[i] < lo + .01) marks = i; } } }
+  const pan = o.camera === "pan", toeUs = {}, toeFs = {};
+  for (const s of ["L", "R"]) { toeUs[s] = fillAll([...Array(n).keys()].map(i => c.U(SIDES[s].toe, i))); toeFs[s] = fillAll([...Array(n).keys()].map(i => c.F(SIDES[s].toe, i))); }
+  const leave = s => { const u0 = toeUs[s][set0], f0s = toeFs[s][set0], hold = Math.max(2, Math.round(fs * .02)), thr = pan ? .04 : .05;
+    const moved = i => { const du = toeUs[s][i] - u0, df = pan ? 0 : toeFs[s][i] - f0s; return Math.hypot(df, du) > thr; };
     for (let i = onset; i < n - hold; i++) { let ok = true; for (let k = 0; k <= hold; k++) if (!moved(i + k)) { ok = false; break; } if (ok) return Math.max(onset, i - 1); } return -1; };
   const rearOff = leave(rear), frontOff = leave(front);
   if (frontOff < 0) { c.warn.push("The front foot never left the block in this clip — film a little longer after the start."); return; }
+  const exitA = snap(frontOff, true);
   const inc = (s, k, i) => 180 - A[s][k][i];                // included angle (180 = straight), as reported in start research
   const shM = i => (c.F(11, i) + c.F(12, i)) / 2, wrM = i => (c.F(15, i) + c.F(16, i)) / 2;
-  const bt = (frontOff - onset) / fs, vb = pan ? Math.max(...deriv(lowpass(fillGaps(com.f.map((f, i) => f - footLow(c, front, i).mid)), 12, fs), fs).slice(onset, frontOff + 1).filter(isNum)) : com.vf[frontOff], toe = { f: c.F(SIDES[front].toe, frontOff), u: c.U(SIDES[front].toe, frontOff) };
-  const push = Math.atan2(com.u[frontOff] - toe.u, com.f[frontOff] - toe.f) * R2D;
-  out.block = { marks, set, onset, drive, rearOff, frontOff, front, rear };
+  const bt = (frontOff - onset) / fs, vb = pan ? Math.max(...deriv(lowpass(fillGaps(com.f.map((f, i) => f - footLow(c, front, i).mid)), 12, fs), fs).slice(onset, frontOff + 1).filter(isNum)) : com.vf[frontOff];
+  const toe = { f: c.F(SIDES[front].toe, exitA), u: c.U(SIDES[front].toe, exitA) }, push = Math.atan2(com.u[exitA] - toe.u, com.f[exitA] - toe.f) * R2D;
+  out.block = { marks, set, onset, drive, rearOff, frontOff, exitA, front, rear };
   const M = (k, l, v, u, dp, extra) => metric(out, k, l, v, u, Object.assign({ dp, ref: ref[k], status: grade(v, ref[k]) }, extra || {}));
   M("bvel", "Block velocity (CoM speed leaving the blocks)", vb, "m/s", 2, { extra: pan ? "Panning camera: measured against the front block foot — indicative; use a fixed camera for testing" : "Main measure of start performance — compare with the athlete's own best" });
   M("btime", "Block time (first movement → front foot off)", bt, "s", 3);
@@ -374,12 +410,12 @@ function blockStart(c, out) {
   M("shHands", "Shoulders ahead of hands in 'set'", (shM(set) - wrM(set)) * 100, "cm", 0);
   M("comSet", "Centre of mass height in 'set'", com.u[set], "m", 2);
   M("pushAng", "Push-off angle at block exit (toe → CoM vs ground)", push, "°", 0);
-  M("trunkExit", "Trunk angle to horizontal at block exit", 90 - A.trunk[frontOff], "°", 0);
-  M("frontKneeExit", "Front knee angle at block exit", inc(front, "knee", frontOff), "°", 0);
+  M("trunkExit", "Trunk angle to horizontal at block exit", 90 - A.trunk[exitA], "°", 0);
+  M("frontKneeExit", "Front knee angle at block exit", inc(front, "knee", exitA), "°", 0);
   const ri = inc(rear, "knee", set);
   if (okm(out, "rearKneeSet") && ri > (ref.rearKneeSet ? ref.rearKneeSet.hi : 135)) out.cues.push({ s: "info", t: `Rear knee is ${ri.toFixed(0)}° in 'set'. Elite sprinters use a wide range, but one study found a more bent rear knee (~90°) gave higher block velocity than 115–135°. Try moving the rear block closer and compare block velocity.`, d: ["Block spacing trials (medium spacing, ~45% of leg length)", "Rear-leg push drills (single-leg block starts)"] });
   if (okm(out, "rtime") && okm(out, "btime") && (rearOff - onset) / (frontOff - onset) < .35) out.cues.push({ s: "warn", t: "Rear leg leaves very early — little push from the rear block. Cue 'push both blocks, rear leg finishes the push'.", d: ["Banded rear-leg drives from blocks", "Med-ball start throws"] });
-  if (okm(out, "trunkExit") && 90 - A.trunk[frontOff] > 60) out.cues.push({ s: "warn", t: "Trunk pops up at block exit. Cue 'stay long through the front leg'.", d: ["Push-up starts", "Sled starts"] });
+  if (okm(out, "trunkExit") && 90 - A.trunk[exitA] > 60) out.cues.push({ s: "warn", t: "Trunk pops up at block exit. Cue 'stay long through the front leg'.", d: ["Push-up starts", "Sled starts"] });
   // force–velocity profile from the video itself (Samozino method on CoM distance–time), fixed camera only
   if (o.camera !== "pan") { const dmax = com.f[n - 1] - com.f[onset];
     if (dmax >= 4) { const sp = []; for (let d = 1; d <= Math.floor(dmax); d++) { let i = onset; while (i < n - 1 && com.f[i] - com.f[onset] < d) i++; sp.push({ d, t: (i - onset) / fs }); }
@@ -471,9 +507,10 @@ function quality(c, out) {
   if (imp) reasons.push(`${imp} value${imp > 1 ? "s" : ""} outside what is physically possible`);
   const level = score >= 75 ? "good" : score >= 50 ? "fair" : "poor", reliable = level !== "poor" && imp <= 2 && det >= .6;
   out.quality = { score, level, reliable, reasons, det, fps: fs, implausible: imp };
-  if (!reliable) {
-    out.cues = [{ s: "bad", t: "This clip can't be trusted, so no technique grading or training advice is given. The numbers below are shown only to help find what went wrong.", d: ["Fixed tripod, side-on (90° to the lane), at hip height", "Slow motion (120–240 fps), bright light", "Only the athlete in frame, whole body and feet visible", "Start recording before the movement and tap 👤 Pick the athlete"] }];
-    out.metrics.forEach(m => { if (m.status === "ok" || m.status === "warn" || m.status === "bad") m.status = "info"; });
+  out.quality.lowConf = !reliable;
+  if (!reliable) {   // keep the full report, but say clearly how far to trust it
+    out.cues.unshift({ s: "bad", t: "Low-confidence clip: every value, colour and training suggestion below comes from poor video. Use it as a first look and confirm with a re-film before changing training.", d: ["Fixed tripod, side-on (90° to the lane), at hip height", "Slow motion (120–240 fps), bright light", "Only the athlete in frame, whole body and feet visible", "Start recording in 'set' and keep filming 6–8 steps after the blocks"] });
+    out.metrics.forEach(m => { if (/ok|warn|bad/.test(m.status || "")) m.lowConf = true; });
   }
 }
 
