@@ -106,13 +106,15 @@ header h1{font-size:15px;letter-spacing:.1em;white-space:nowrap}header .sub{font
 #mTbl td.mv{grid-column:2;grid-row:1;text-align:right;font-size:17px}#mTbl td.ml{grid-column:1;grid-row:1}#mTbl td.ms{grid-column:2;grid-row:2;text-align:right}
 #mTbl td.mx{grid-column:1;grid-row:2;font-size:12px;color:var(--mute);display:flex;gap:12px;flex-wrap:wrap}#mTbl td.mx span:empty{display:none}}
 @media(min-width:900px){.cols{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:16px}}
+.tl{display:flex;gap:6px;overflow-x:auto;padding:4px 0 8px;scrollbar-width:thin}.tlb{flex:0 0 auto;display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-width:112px;padding:8px 10px;border-radius:12px;border:1px solid rgba(255,196,107,.35);background:rgba(255,196,107,.06);color:inherit;font:inherit;cursor:pointer;text-align:left}.tlb b{color:#ffd98a;font-size:15px}.tlb span{font-size:11.5px;opacity:.85;line-height:1.25}.kfph{grid-column:1/-1;margin:14px 0 2px;font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:#3fdcff;border-bottom:1px solid rgba(63,220,255,.25);padding-bottom:6px}
+@media print{.kfph{break-after:avoid}.tl{flex-wrap:wrap}.tlb{border-color:#999}}
 @media print{.kff,.pl{break-inside:avoid}#kfCard,#planCard{display:block!important}.unrel{border-color:#c00}nav,header select,header a,.noprint{display:none!important}body{background:#fff;color:#000;padding:0}.card{border-color:#ccc;background:#fff;backdrop-filter:none}.card::before,.card::after{display:none}main>section{display:none}#tab-report{display:block!important}.tag{border:1px solid #999}header h1{color:#000}.ring .v b,.kpi b{color:#000}}
 </style>
 </head>
 <body>
 <header>
   <div class="orb" aria-hidden="true"></div>
-  <div><h1>Biomech Lab</h1><div class="sub">Sam · Jarvis · v2.2</div></div>
+  <div><h1>Biomech Lab</h1><div class="sub">Sam · Jarvis · v3.1</div></div>
   <select id="ath" aria-label="Athlete"></select>
   <a href="index.html">← Jarvis</a>
 </header>
@@ -123,7 +125,9 @@ header h1{font-size:15px;letter-spacing:.1em;white-space:nowrap}header .sub{font
   <div class="cols">
     <div>
       <div class="card">
-        <h2>Choose the movement</h2>
+        <h2>Event & movement</h2>
+        <div class="row"><label class="f" style="flex-basis:100%">Athletics event<select id="event"></select></label></div>
+        <p class="note" id="eventNote" style="margin:6px 0 0"></p>
         <div id="tiles"></div>
         <div class="row" style="margin-top:12px">
           <label class="f sr">Movement
@@ -139,6 +143,7 @@ header h1{font-size:15px;letter-spacing:.1em;white-space:nowrap}header .sub{font
               <option value="throw">Throw / strike / swing (kinematic sequence)</option>
               <option value="kick">Kick (kinematic sequence)</option>
               <option value="any">Any sport — joint angle explorer</option>
+              <option value="hurdle">Hurdle clearance</option><option value="takeoff">Jump take-off</option><option value="racewalk">Race-walk legality</option>
             </select></label>
           <label class="f">Camera view<select id="view"><option value="side">Side-on</option><option value="front">Front</option><option value="back">Back</option></select></label>
           <label class="f">Camera<select id="camera"><option value="fixed">Fixed on tripod</option><option value="pan">Panning / following</option></select></label>
@@ -254,7 +259,7 @@ header h1{font-size:15px;letter-spacing:.1em;white-space:nowrap}header .sub{font
 <section id="tab-report" hidden>
   <div class="card" id="repHead"><p class="note">Analyse a video first.</p></div>
   <div id="repWarn"></div>
-  <div class="card" id="kfCard" hidden><h2>Key positions</h2><div id="kf" class="kfgrid"></div></div>
+  <div class="card" id="kfCard" hidden><h2>Key positions — start to sprint</h2><div id="kfTime"></div><div id="kf" class="kfgrid"></div></div>
   <div class="card" id="planCard" hidden><h2>Training plan to fix the weaknesses</h2><div id="plan"></div></div>
   <div class="cols">
     <div class="card"><h2>Measurements</h2><div class="scroll"><table id="mTbl"><thead><tr><th>Measure</th><th class="n">Value</th><th class="n">L</th><th class="n">R</th><th class="n">L/R diff</th><th class="n">Reference</th><th></th></tr></thead><tbody></tbody></table></div></div>

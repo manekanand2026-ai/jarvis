@@ -99,3 +99,16 @@ Video biomechanics on the phone. Open from the "Biomech Lab →" link in the Jar
 - **📷 Analyse a photo / still:** pick a photo or screenshot from real footage; the pose model finds the athlete (Next person if several), measures trunk lean, thigh split, front/rear knee and front shin, and draws them on the real image with targets for the chosen movement. Download the image or add it to the report.
 - **📌 Add this frame to report** (Viewer): pins any video frame, marked up the same way, into Key positions.
 - Key-position stills, photo checks and pinned frames all use one renderer on the real image, cropped around the athlete; Export full data keeps the marked stills.
+
+### Biomech Lab v3.1 (5 Dec 2026) — complete start-to-sprint report
+- Start detection rebuilt: finds "On your marks", the still "set" hold and the real first movement, measured against the front block foot so it works with a panning camera (previously the rise from marks to set was taken as the start).
+- Foot-leaves-block needs a sustained toe movement (no more 1-frame block times).
+- Block start mode now analyses every step in the clip: first 4 steps (acceleration bands) plus a "later steps" summary (contact, flight, frequency, shin, trunk, touchdown distance, knee yield).
+- Report → Key positions now shows the whole sequence on real frames: marks, set, rear foot off, block exit, steps 1–4 touchdown + toe-off, and a later step's touchdown, mid-stance, toe-off and flight (knee lift), grouped by phase.
+- Start timeline: every event in ms from first movement; tap to open the frame in the Viewer.
+
+### Biomech Lab v3.0 (5 Dec 2026) — athletics events + expert models
+- **Event selector:** 100, 200, 400, 100mH, 110mH, 400mH, 800, 1500, 3000 m SC, 5000, 10,000, marathon, race walk, long jump, triple jump, high jump, pole vault, shot, discus, hammer, javelin, decathlon, heptathlon, plus "team sport / gym / any". Each event shows only the movements that matter for it, its own filming guide and its own reference bands.
+- **New movements:** Hurdle clearance (take-off/landing distance, 60:40 share, flight time, CoM rise, steps after landing); Jump take-off (approach speed, last/penultimate step, CoM lowering, contact, plant knee and trunk, take-off velocities from the flight parabola, take-off angle, horizontal speed lost; triple-jump hop/step/jump %; high jump/pole vault predicted CoM rise); Race-walk legality (flight per step vs judge-visibility thresholds, knee straight from contact to vertical, traffic-light verdict); Throw release (hand speed, release angle and height, with event bands).
+- **Expert models (Phase 1):** front-side vs ground-based strategy (peak thigh flexion/extension), ankle dorsiflexion at touchdown, knee-to-knee distance (flagged low impact), force–velocity profile from block-start video, plan items tagged with impact on performance and the muscles involved.
+- Reference sources: hurdles (Hanley et al. 2021; González-Frutos et al. 2019; Čoh et al.), triple jump (Allen, King & Yeadon 2013), long jump take-off (Linthorne; elite case data), race walk (Hanley, Tucker & Bissas 2019), throws (Linthorne; Lenz & Rappl). Bands marked as starting points can be edited.

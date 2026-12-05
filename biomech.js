@@ -8,7 +8,7 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": 
 const num = v => { const x = parseFloat(String(v).replace(",", ".")); return isFinite(x) ? x : NaN; };
 const fmt = (v, dp = 2) => (typeof v === "number" && isFinite(v)) ? v.toFixed(dp) : "–";
 const toast = m => { document.querySelectorAll(".toast").forEach(x => x.remove()); const t = document.createElement("div"); t.className = "toast"; t.textContent = m; document.body.append(t); setTimeout(() => t.remove(), 2600); };
-const MODE_NAME = { sprint_block: "Block start", cod: "Change of direction", fvp: "Sprint F–v profile", sprint_accel: "Sprint acceleration", sprint_maxv: "Sprint max velocity", distance: "Running economy", jump: "Countermovement jump", dropjump: "Drop jump", lift: "Lift (VBT)", throw: "Throw / strike", kick: "Kick", any: "Joint angles" };
+const MODE_NAME = { hurdle: "Hurdle clearance", takeoff: "Jump take-off", racewalk: "Race-walk legality", sprint_block: "Block start", cod: "Change of direction", fvp: "Sprint F–v profile", sprint_accel: "Sprint acceleration", sprint_maxv: "Sprint max velocity", distance: "Running economy", jump: "Countermovement jump", dropjump: "Drop jump", lift: "Lift (VBT)", throw: "Throw / strike", kick: "Kick", any: "Joint angles" };
 
 /* ---------- storage: shares athletes with the Jarvis app (jarvis.v1), keeps its own data ---------- */
 const BKEY = "jarvis.bio.v1";
@@ -35,6 +35,9 @@ document.querySelectorAll("nav button").forEach(b => b.addEventListener("click",
 
 /* ---------- filming guide ---------- */
 const GUIDE = {
+  hurdle: "<b>Filming:</b> side-on, level with the hurdle, camera at hip height on a tripod 8–12 m away so the last step before, the clearance and 2–3 steps after are in frame. Slow motion 240 fps. Only the athlete in lane.",
+  takeoff: "<b>Filming:</b> side-on, level with the take-off board (long/triple jump) or take-off spot (high jump: square to the final direction of the run-up; pole vault: level with the box). Tripod 8–12 m away, slow motion 240 fps, last 3 steps and the take-off in frame.",
+  racewalk: "<b>Filming:</b> side-on, tripod at hip height, 6–8 m away, slow motion 240 fps, at race pace, at least 3–4 steps in frame. Judges look for visible loss of contact and a straight knee from contact to vertical.",
   sprint_block: "<b>Filming:</b> side-on at hip height, 90° to the lane, level with the blocks, 5–8 m away so the set position and the first 2–3 steps fit in frame. Tripod, slow-motion 240 fps. Start recording in 'set' and hold still before the gun/clap.",
   cod: "<b>Filming:</b> for a 505 or turn, camera side-on to the lane level with the turn line, 6–10 m away, so the last 3 steps in and first 2 out are in frame (speed, braking, penultimate and plant step). Or film from the front to check knee alignment and trunk lean on the plant. 120–240 fps.",
   sprint_accel: "<b>Filming:</b> camera side-on at hip height, 90° to the lane, 6–10 m away so the first 3–5 steps fit in frame. Tripod, slow-motion 240 fps, bright light, tight clothing. Start in frame (blocks or 3-point).",
@@ -47,12 +50,12 @@ const GUIDE = {
   kick: "<b>Filming:</b> 45° front-side view, whole body and ball in frame, 240 fps. Pick the kicking leg.",
   any: "<b>Filming:</b> keep the whole body in frame and the camera still. Side-on for sagittal angles (hip/knee/ankle), front for alignment."
 };
-function modeUI() { const m = $("mode").value; renderTiles();
+function modeUI() { { const ok = EVT_TILES[$("event").value] || ALLMODES; if (!ok.includes($("mode").value)) $("mode").value = ok[0]; } const m = $("mode").value; renderTiles();
   $("filmGuide").innerHTML = GUIDE[m];
   $("wAction").hidden = !/throw|kick/.test(m); $("wTrack").hidden = $("wEx").hidden = $("wLoad").hidden = m !== "lift";
   if (m === "lift") $("filmGuide").innerHTML = EXGUIDE[$("exercise").value] || GUIDE.lift;
   $("wSpeed").hidden = !(/sprint|distance/.test(m) && $("camera").value === "pan");
-  if (/sprint|distance|lift|dropjump|cod/.test(m) && !(m === "cod" && $("view").value === "front")) $("view").value = "side"; if (/throw|kick/.test(m)) $("view").value = "front"; }
+  if (/sprint|distance|lift|dropjump|cod|hurdle|takeoff|racewalk/.test(m) && !(m === "cod" && $("view").value === "front")) $("view").value = "side"; if (m === "throw" && /SP|DT|HT|JT/.test($("event").value)) $("view").value = "side"; if (/throw|kick/.test(m)) $("view").value = "front"; }
 $("mode").addEventListener("change", modeUI); $("exercise").addEventListener("change", modeUI);
 const EXGUIDE = {
   back_squat: "<b>Back squat:</b> camera side-on at hip height, 3–4 m away, whole body and bar in view. Speed is read at the shoulders (the bar sits there). 60 fps is fine. Enter the load so Jarvis can build the load–velocity profile.",
@@ -85,13 +88,48 @@ const ICON = {
   any: '<circle class="hd" cx="22" cy="5" r="3"/><path d="M22 8 L22 20 M22 11 L14 16 L10 22 M22 11 L30 16 L34 22 M22 20 L16 27 L14 34 M22 20 L28 27 L30 34"/><circle cx="14" cy="16" r="1.6" class="hd"/><circle cx="30" cy="16" r="1.6" class="hd"/><circle cx="16" cy="27" r="1.6" class="hd"/><circle cx="28" cy="27" r="1.6" class="hd"/>'
 };
 const TILESET = [
-  ["Sprint", [["sprint_block", "Block start", "Set position, block exit, first steps"], ["sprint_accel", "Acceleration", "0–20 m: shin, trunk, push"], ["sprint_maxv", "Max velocity", "Flying: contact, stiffness"]]],
-  ["Run & team sport", [["distance", "Running economy", "400 m → distance"], ["cod", "Change of direction", "505, cuts, deceleration"]]],
+  ["Sprint", [["sprint_block", "Block start", "Set position, block exit, first steps"], ["sprint_accel", "Acceleration", "0–20 m: shin, trunk, push"], ["sprint_maxv", "Max velocity", "Flying: contact, stiffness, front-side"]]],
+  ["Event technique", [["hurdle", "Hurdle clearance", "Take-off, landing, 60:40, rise"], ["takeoff", "Jump take-off", "Approach, plant, take-off angle"], ["racewalk", "Race-walk legality", "Loss of contact, straight knee"]]],
+  ["Run & team sport", [["distance", "Running economy", "400 m → marathon"], ["cod", "Change of direction", "505, cuts, deceleration"]]],
   ["Jump & gym", [["jump", "Jump (CMJ)", "Height, RSI-mod, power"], ["dropjump", "Drop jump", "Reactive strength"], ["lift", "Lift (VBT)", "Bar speed, 1RM profile"]]],
-  ["Skill & other", [["throw", "Throw / strike", "Kinematic sequence"], ["kick", "Kick", "Kinematic sequence"], ["any", "Any sport", "Joint angle explorer"]]]
+  ["Skill & other", [["throw", "Throw — sequence & release", "Kinematic sequence, release angle"], ["kick", "Kick", "Kinematic sequence"], ["any", "Any sport", "Joint angle explorer"]]]
 ];
-function renderTiles() { const m = $("mode").value;
-  $("tiles").innerHTML = TILESET.map(([cat, list]) => `<div class="cat">${cat}</div><div class="tiles">${list.map(([k, t, s]) => `<button type="button" class="tile${k === m ? " on" : ""}" data-mode="${k}" aria-pressed="${k === m}"><svg viewBox="0 0 44 36" aria-hidden="true">${ICON[k]}</svg><b>${t}</b><span>${s}</span></button>`).join("")}</div>`).join(""); }
+ICON.hurdle = '<line x1="3" y1="33" x2="41" y2="33"/><path d="M27 33 L27 22 M35 33 L35 22 M25 22 L37 22"/><circle class="hd" cx="16" cy="7" r="3"/><path d="M17 10 L19 19 M18 12 L25 14 M18 12 L12 15 M19 19 L30 18 L34 19 M19 19 L12 22 L8 19"/>';
+ICON.takeoff = '<line x1="3" y1="33" x2="41" y2="33"/><rect x="20" y="31" width="7" height="2" class="hd"/><circle class="hd" cx="26" cy="5" r="3"/><path d="M26 8 L24 18 M25 10 L31 7 M25 10 L19 13 M24 18 L23 26 L24 32 M24 18 L31 21 L33 15 M35 8 L39 4"/>';
+ICON.racewalk = '<line x1="3" y1="33" x2="41" y2="33"/><circle class="hd" cx="22" cy="5" r="3"/><path d="M22 8 L22 19 M22 11 L27 16 L30 14 M22 11 L17 16 L14 15 M22 19 L28 32 M22 19 L16 32"/>';
+const EVENTS = [
+  ["Sprints", [["100", "100 m"], ["200", "200 m"], ["400", "400 m"]]],
+  ["Hurdles", [["100H", "100 m hurdles"], ["110H", "110 m hurdles"], ["400H", "400 m hurdles"]]],
+  ["Middle & long distance", [["800", "800 m"], ["1500", "1500 m"], ["3000SC", "3000 m steeplechase"], ["5000", "5000 m"], ["10000", "10,000 m"], ["MAR", "Marathon"]]],
+  ["Race walk", [["RW", "Race walk (20 km / 35 km)"]]],
+  ["Jumps", [["LJ", "Long jump"], ["TJ", "Triple jump"], ["HJ", "High jump"], ["PV", "Pole vault"]]],
+  ["Throws", [["SP", "Shot put"], ["DT", "Discus"], ["HT", "Hammer"], ["JT", "Javelin"]]],
+  ["Combined events", [["DEC", "Decathlon"], ["HEP", "Heptathlon"]]],
+  ["Other", [["GEN", "Team sport / gym / any movement"]]]
+];
+const EVNAME = Object.fromEntries(EVENTS.flatMap(([, l]) => l));
+const ALLMODES = TILESET.flatMap(([, l]) => l.map(x => x[0]));
+const EVT_TILES = {
+  "100": ["sprint_block", "sprint_accel", "sprint_maxv", "jump", "dropjump", "lift"], "200": ["sprint_block", "sprint_accel", "sprint_maxv", "jump", "dropjump", "lift"],
+  "400": ["sprint_block", "sprint_accel", "sprint_maxv", "distance", "jump", "lift"],
+  "100H": ["sprint_block", "hurdle", "sprint_accel", "jump", "dropjump", "lift"], "110H": ["sprint_block", "hurdle", "sprint_accel", "jump", "dropjump", "lift"], "400H": ["hurdle", "sprint_block", "distance", "jump", "lift"],
+  "800": ["distance", "sprint_accel", "jump", "lift"], "1500": ["distance", "jump", "lift"], "3000SC": ["distance", "hurdle", "lift"], "5000": ["distance", "lift"], "10000": ["distance", "lift"], "MAR": ["distance", "lift"],
+  RW: ["racewalk", "lift"], LJ: ["takeoff", "sprint_accel", "sprint_maxv", "jump", "dropjump", "lift"], TJ: ["takeoff", "sprint_accel", "sprint_maxv", "jump", "dropjump", "lift"],
+  HJ: ["takeoff", "sprint_accel", "jump", "dropjump", "lift"], PV: ["takeoff", "sprint_accel", "sprint_maxv", "lift"],
+  SP: ["throw", "jump", "lift"], DT: ["throw", "jump", "lift"], HT: ["throw", "jump", "lift"], JT: ["throw", "sprint_accel", "jump", "lift"],
+  DEC: ALLMODES, HEP: ALLMODES, GEN: ALLMODES };
+const EVNOTE = { "100": "Block start → acceleration → max velocity.", "200": "As 100 m; film the bend from the inside for curve running.", "400": "Sprint phases plus running economy late in the race.",
+  "100H": "Block start (8 steps to H1) and hurdle clearance: 60:40 take-off:landing, low CoM rise.", "110H": "Block start (7–8 steps to H1) and hurdle clearance: take-off ~2.0–2.2 m, low CoM rise.", "400H": "Hurdle clearance on both legs and the stride pattern between hurdles.",
+  "3000SC": "Running economy plus barrier clearance (use Hurdle clearance).", RW: "Legality first: no visible loss of contact, straight knee from contact to vertical.",
+  LJ: "Approach speed, penultimate lowering, take-off angle and speed kept.", TJ: "Hop–step–jump: speed kept in each contact, step ≈30% of the total.", HJ: "Last steps, plant and vertical take-off velocity (film side-on to the take-off).",
+  PV: "Approach speed and take-off (film side-on to the box).", SP: "Kinematic sequence and release (film side-on to the throw).", DT: "Kinematic sequence and release.", HT: "Kinematic sequence and release.", JT: "Approach, block and release.",
+  DEC: "All movements available.", HEP: "All movements available.", GEN: "All movements available." };
+$("event").innerHTML = EVENTS.map(([g, l]) => `<optgroup label="${g}">${l.map(([k, t]) => `<option value="${k}">${t}</option>`).join("")}</optgroup>`).join("");
+$("event").value = B.last.event || "100";
+$("event").addEventListener("change", () => { B.last.event = $("event").value; persist(); const ok = EVT_TILES[$("event").value] || ALLMODES; if (!ok.includes($("mode").value)) $("mode").value = ok[0]; modeUI(); });
+function renderTiles() { const m = $("mode").value, ok = EVT_TILES[$("event").value] || ALLMODES;
+  $("eventNote").textContent = EVNOTE[$("event").value] || "";
+  $("tiles").innerHTML = TILESET.map(([cat, list]) => [cat, list.filter(x => ok.includes(x[0]))]).filter(([, l]) => l.length).map(([cat, list]) => `<div class="cat">${cat}</div><div class="tiles">${list.map(([k, t, s]) => `<button type="button" class="tile${k === m ? " on" : ""}" data-mode="${k}" aria-pressed="${k === m}"><svg viewBox="0 0 44 36" aria-hidden="true">${ICON[k]}</svg><b>${t}</b><span>${s}</span></button>`).join("")}</div>`).join(""); }
 $("tiles").addEventListener("click", e => { const t = e.target.closest(".tile"); if (!t) return; $("mode").value = t.dataset.mode; $("mode").dispatchEvent(new Event("change")); });
 
 /* ---------- video load ---------- */
@@ -190,7 +228,7 @@ $("goBtn").onclick = async () => {
 };
 function currentOpt(fps) {
   return { fps, mode: $("mode").value, view: $("view").value, camera: $("camera").value, height: num($("height").value) || 175, mass: num($("mass").value) || 70,
-    sex: $("sex").value, cutoff: num($("cutoff").value) || 0, speed: num($("speed").value) || 0, liftTrack: $("liftTrack").value, exercise: $("exercise").value, load: num($("load").value) || 0, action: $("action").value,
+    sex: $("sex").value, cutoff: num($("cutoff").value) || 0, speed: num($("speed").value) || 0, liftTrack: $("liftTrack").value, exercise: $("exercise").value, load: num($("load").value) || 0, event: $("event").value, action: $("action").value,
     limb: $("mode").value === "kick" ? "leg" : "arm", ref: B.refs };
 }
 function run(events) {
@@ -278,7 +316,9 @@ function renderReport() {
   const o = OUT.opt, a = OUT.ath, cnt = { ok: 0, warn: 0, bad: 0 }; OUT.metrics.forEach(m => cnt[m.status] != null && cnt[m.status]++);
   const graded = OUT.metrics.filter(m => m.status === "ok" || m.status === "warn" || m.status === "bad"), score = graded.length ? Math.round(graded.reduce((s, m) => s + (m.status === "ok" ? 1 : m.status === "warn" ? .5 : 0), 0) / graded.length * 100) : null;
   const KP = { sprint_block: ["bvel", "btime", "bpow", "rearKneeSet"], sprint_accel: ["v", "tc", "tdd", "trunkTO"], sprint_maxv: ["v", "tc", "sf", "tdd"], distance: ["cadence", "tc", "osc", "vratio"],
-    jump: ["h", "rsimod", "depth", "ppo"], dropjump: ["rsi", "tc", "h", "kneeMax"], lift: ["mcvBest", "vloss", "pct1rm", "reps"], throw: ["pk4", "xfactor", "pk1", "order"], kick: ["pk4", "xfactor", "pk1", "order"],
+    jump: ["h", "rsimod", "depth", "ppo"], dropjump: ["rsi", "tc", "h", "kneeMax"], lift: ["mcvBest", "vloss", "pct1rm", "reps"], throw: o.view === "side" && /SP|DT|HT|JT/.test(o.event || "") ? ["relSpeed", "relAngle", "xfactor", "order"] : ["pk4", "xfactor", "pk1", "order"], kick: ["pk4", "xfactor", "pk1", "order"],
+    hurdle: ["toDist", "landDist", "toShare", "hFlight"], takeoff: o.event === "HJ" || o.event === "PV" ? ["appV", "vzTO", "peakRise", "toTc"] : o.event === "TJ" ? ["appV", "stepPct", "vxLoss", "toAngle"] : ["appV", "toAngle", "vxLoss", "toTc"],
+    racewalk: ["rwLegal", "rwFlight", "rwKneeVert", "cadence"],
     cod: o.view === "side" ? ["vin", "adec", "vout", "codT"] : ["kvrPlant", "latLean", "ffctc", "ffcknee"], any: [] }[o.mode] || [];
   let kp = KP.map(k => OUT.metrics.find(m => m.key === k)).filter(Boolean); if (kp.length < 2) kp = OUT.metrics.filter(m => isFinite(m.value) && !m.minor).slice(0, 4);
   const Q = OUT.quality || { score: null, level: "good", reliable: true, reasons: [] }, unrel = !Q.reliable;
@@ -286,7 +326,7 @@ function renderReport() {
   const qcol = { good: "ok", fair: "warn", poor: "bad" }[Q.level];
   const C = 2 * Math.PI * 52, dash = score == null ? 0 : C * score / 100, col = score == null ? "#3fdcff" : score >= 75 ? "#4be39a" : score >= 50 ? "#ffc46b" : "#ff6f5c";
   const hero = `<div class="hero"><div class="ring" role="img" aria-label="Technique index ${score ?? "not graded"}"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="52" stroke="rgba(120,160,210,.15)" stroke-width="10" fill="none"/><circle cx="60" cy="60" r="52" stroke="${col}" stroke-width="10" fill="none" stroke-linecap="round" stroke-dasharray="${dash} ${C}" style="filter:drop-shadow(0 0 6px ${col})"/></svg><div class="v"><b>${unrel ? "—" : score ?? "—"}</b><span>${unrel ? "Not reliable" : score == null ? "No bands" : "Technique index"}</span></div></div>
-    <div><div class="note" style="letter-spacing:.14em;text-transform:uppercase">${esc(MODE_NAME[o.mode])}</div><div style="font-size:24px;font-weight:800;line-height:1.2">${esc(a.name)}</div>
+    <div><div class="note" style="letter-spacing:.14em;text-transform:uppercase">${esc(o.event && EVNAME[o.event] && o.event !== "GEN" ? EVNAME[o.event] + " · " : "")}${esc(MODE_NAME[o.mode])}</div><div style="font-size:24px;font-weight:800;line-height:1.2">${esc(a.name)}</div>
     <div class="note">${new Date(OUT.date).toLocaleString("en-AU")} · ${OUT.n} frames @ ${fmt(OUT.fps, 0)} fps</div>
     <div class="chips"><span class="tag ${qcol}">Data quality ${Q.score ?? "–"}/100 · ${Q.level}</span></div></div></div>
     ${unrel ? `<div class="unrel"><b>Not reliable — don't use these numbers for training decisions.</b><ul>${Q.reasons.map(r => `<li>${esc(r)}</li>`).join("")}</ul><span>Re-film: fixed tripod, side-on at hip height, slow motion 120–240 fps, only the athlete in frame, then tap 👤 Pick the athlete.</span></div>` : ""}
@@ -356,6 +396,7 @@ function renderPlan() { const card = $("planCard"), P = OUT.plan || [];
   $("plan").innerHTML = P.map((p, k) => `<div class="pl">
     <div class="plh"><span class="pn">${k + 1}</span><div><b>${esc(p.weakness)}</b><div class="note">Now ${fmt(p.now, p.dp ?? 2)}${esc(p.unit || "")}${p.ref ? ` · target ${refTxt(p.ref)}` : ""} · <span class="tag ${p.priority === 1 ? "bad" : "warn"}">${p.priority === 1 ? "Priority" : "Next"}</span></div></div></div>
     <p class="note" style="margin:6px 0 8px">${esc(p.why)}</p>
+    <div class="chips"><span class="tag">Impact: ${esc(p.impact || "Medium")}</span>${p.muscles ? `<span class="tag">💪 ${esc(p.muscles)}</span>` : ""}</div>
     <div class="scroll"><table class="pt"><tr><th>Session</th><th>Dose</th><th>Cue</th></tr>${p.sessions.map(s => `<tr><td><b>${esc(s.name)}</b></td><td>${esc(s.dose)}</td><td class="note">${esc(s.cue)}</td></tr>`).join("")}</table></div>
     <div class="note" style="margin-top:6px">📅 ${esc(p.freq)} · 🎯 Re-test: ${esc(p.retest)}</div></div>`).join("") +
     `<div class="guide"><b>Fitting it in:</b> keep at least 48 h between high-intensity sprint sessions; use drills as warm-up/primers on sprint days; sled loads follow your time-based rule (heavy = speed-strength, light = speed); re-film in the recovery/test week of the block (3 + 1) and compare.</div>`; }
@@ -368,15 +409,31 @@ function kfSpecs() {
   const ang = (k, a, b, c, label) => { const m = M(k); return m && isFinite(m.value) ? { t: "ang", a, b, c, m, label } : null; };
   const seg = (k, a, b, ref, label) => { const m = M(k); return m && isFinite(m.value) ? { t: "seg", a, b, ref, m, label } : null; };
   const dist = (k, a, b, label) => { const m = M(k); return m && isFinite(m.value) ? { t: "dist", a, b, m, label } : null; };
-  const add = (i, title, items) => { if (i != null && i >= 0 && i < OUT.n) specs.push({ i, title, items: items.filter(Boolean) }); };
-  if (mode === "sprint_block" && OUT.block) { const b = OUT.block, F = S[b.front], R = S[b.rear];
-    add(b.set, "'Set' position", [ang("rearKneeSet", R.hip, R.kn, R.an, "Rear knee"), ang("frontKneeSet", F.hip, F.kn, F.an, "Front knee"), ang("frontHipSet", "shM", F.hip, F.kn, "Front hip"), seg("trunkSet", "hipM", "shM", "h", "Trunk")]);
-    add(b.frontOff, "Block exit", [seg("pushAng", F.toe, "com", "h", "Push-off"), seg("trunkExit", "hipM", "shM", "h", "Trunk"), ang("frontKneeExit", F.hip, F.kn, F.an, "Front knee")]);
-    const st = (OUT.steps || [])[0]; if (st) { const T = S[st.side]; add(st.td, "First touchdown", [seg("shinTD", T.kn, T.an, "v", "Shin"), dist("tdd", T.toe, "com", "Foot vs CoM")]); } }
-  else if (/sprint_accel|sprint_maxv|distance/.test(mode) && OUT.steps && OUT.steps.length) { const st = OUT.steps[0], T = S[st.side];
-    add(st.td, "Touchdown", [seg("shinTD", T.kn, T.an, "v", "Shin"), ang("kneeTD", T.hip, T.kn, T.an, "Knee"), seg("trunkTD", "hipM", "shM", "v", "Trunk"), dist("tdd", T.toe, "com", "Foot vs CoM"), ang("sepTD", "knL", "hipM", "knR", "Thigh split")]);
-    add(st.to, "Toe-off", [seg("trunkTO", "hipM", "shM", "v", "Trunk"), ang("sepTO", "knL", "hipM", "knR", "Thigh split")]);
-    if (mode === "sprint_maxv") add(Math.round((st.td + st.to) / 2), "Mid-stance", [ang("kneeYield", T.hip, T.kn, T.an, "Knee yield")]); }
+  const add = (i, title, items, phase) => { if (i != null && i >= 0 && i < OUT.n) specs.push({ i, title, phase: phase || "", items: items.filter(Boolean) }); };
+  const RA = (() => { const r = JSON.parse(JSON.stringify(BIO.REF || {})); for (const k in B.refs || {}) Object.assign(r[k] = r[k] || {}, B.refs[k]); return r; })();
+  const sv = (value, unit, ref, dp) => isFinite(value) ? { value, unit, dp: dp ?? (unit === "m" ? 2 : 0), ref, status: ref ? BIO.grade(value, ref) : "info" } : null;
+  const I = (t, a, b, x, m, label) => !m ? null : t === "ang" ? { t, a, b, c: x, m, label } : t === "seg" ? { t, a, b, ref: x, m, label } : { t, a, b, m, label };
+  const AN = OUT.angles, incK = (s, i) => 180 - AN[s].knee[i], side = s => s === "L" ? "left" : "right";
+  // one step: touchdown, (mid-stance), toe-off, (flight = biggest thigh split before the next touchdown)
+  const stepFrames = (st, k, RF, phase, full) => { const T = S[st.side], nx = (OUT.steps || [])[k + 1];
+    add(st.td, `Step ${k + 1} · touchdown (${side(st.side)} foot)`, [I("seg", T.kn, T.an, "v", sv(st.shinTD, "°", RF.shinTD), "Shin"), I("ang", T.hip, T.kn, T.an, sv(st.kneeTD, "°", RF.kneeTD), "Knee bend"),
+      I("seg", "hipM", "shM", "v", sv(st.trunkTD, "°", RF.trunkTD), "Trunk"), I("dist", T.toe, "com", null, sv(st.tdd, "m", RF.tdd), "Foot vs CoM")], phase);
+    if (full) add(Math.round((st.td + st.to) / 2), `Step ${k + 1} · mid-stance`, [I("ang", T.hip, T.kn, T.an, sv(st.kneeYield, "°", RF.kneeYield), "Knee yield"), I("seg", "hipM", "shM", "v", sv(AN.trunk[Math.round((st.td + st.to) / 2)], "°"), "Trunk")], phase);
+    add(st.to, `Step ${k + 1} · toe-off`, [I("seg", "hipM", "shM", "v", sv(st.trunkTO, "°", RF.trunkTO), "Trunk"), I("ang", "knL", "hipM", "knR", sv(st.sepTO, "°", RF.sepTO), "Thigh split"), I("ang", T.hip, T.kn, T.an, sv(incK(st.side, st.to), "°"), "Push knee")], phase);
+    if (full && nx && nx.td > st.to + 1) { let fi = st.to + 1, best = -1; for (let i = st.to + 1; i < nx.td; i++) { const v = Math.abs(AN.sep[i]); if (v > best) { best = v; fi = i; } }
+      const o2 = st.side === "L" ? "R" : "L", O = S[o2];
+      add(fi, `Step ${k + 1} · flight (knee lift)`, [I("ang", "knL", "hipM", "knR", sv(best, "°"), "Thigh split"), I("ang", O.hip, O.kn, O.an, sv(incK(o2, fi), "°"), "Swing knee")], phase); } };
+  const stepsSeq = (RF, firstN, firstFull, phase1) => { const ST = OUT.steps || [];
+    ST.slice(0, firstN).forEach((st, k) => stepFrames(st, k, RF, phase1, firstFull));
+    const rest = ST.slice(firstN), last = rest.filter(x => isFinite(x.tf)).slice(-1)[0] || rest.slice(-1)[0];
+    if (last) { const k = ST.indexOf(last); stepFrames(last, k, mode === "sprint_block" ? {} : RF, `Later running — step ${k + 1} of ${ST.length}`, true); } };
+  if (mode === "sprint_block" && OUT.block) { const b = OUT.block, F = S[b.front], R = S[b.rear], ph = "Block phase";
+    if (b.marks >= 0) add(b.marks, "'On your marks'", [I("ang", R.hip, R.kn, R.an, sv(incK(b.rear, b.marks), "°"), "Rear knee"), I("ang", F.hip, F.kn, F.an, sv(incK(b.front, b.marks), "°"), "Front knee"), I("seg", "hipM", "shM", "h", sv(AN.trunk[b.marks] - 90, "°"), "Trunk")], ph);
+    add(b.set, "'Set' position", [ang("rearKneeSet", R.hip, R.kn, R.an, "Rear knee"), ang("frontKneeSet", F.hip, F.kn, F.an, "Front knee"), ang("frontHipSet", "shM", F.hip, F.kn, "Front hip"), seg("trunkSet", "hipM", "shM", "h", "Trunk")], ph);
+    if (b.rearOff >= 0) add(b.rearOff, "Rear foot leaves the block", [I("ang", F.hip, F.kn, F.an, sv(incK(b.front, b.rearOff), "°"), "Front knee"), I("seg", "hipM", "shM", "h", sv(90 - AN.trunk[b.rearOff], "°"), "Trunk"), I("ang", "knL", "hipM", "knR", sv(Math.abs(AN.sep[b.rearOff]), "°"), "Thigh split")], ph);
+    add(b.frontOff, "Block exit (front foot off)", [seg("pushAng", F.toe, "com", "h", "Push-off"), seg("trunkExit", "hipM", "shM", "h", "Trunk"), ang("frontKneeExit", F.hip, F.kn, F.an, "Front knee")], ph);
+    stepsSeq(RA.sprint_accel || {}, 4, false, "First 4 steps — acceleration"); }
+  else if (/sprint_accel|sprint_maxv|distance/.test(mode) && OUT.steps && OUT.steps.length) stepsSeq(RA[mode] || {}, 2, true, mode === "sprint_accel" ? "Acceleration steps" : mode === "sprint_maxv" ? "Max-velocity steps" : "Running steps");
   else if (mode === "jump" && OUT.jump) { const N = S[OUT.near];
     add(OUT.jump.bottom, "Bottom of countermovement", [ang("kneeBot", N.hip, N.kn, N.an, "Knee"), ang("hipBot", N.sh, N.hip, N.kn, "Hip"), seg("trunkBot", "hipM", "shM", "v", "Trunk"), o.view !== "side" ? ang("kvr", "knL", "hipM", "knR", "Knees") : null]);
     add(OUT.jump.flight[0], "Take-off", []); add(Math.min(OUT.n - 1, OUT.jump.flight[1] + 1), "Landing", [ang("kneeLand", N.hip, N.kn, N.an, "Knee")]); }
@@ -386,8 +443,12 @@ function kfSpecs() {
   else if (mode === "cod" && OUT.cod) { const { pfc, ffc } = OUT.cod;
     if (pfc) { const T = S[pfc.side]; add(pfc.td, "Penultimate step", [seg("pfctrunk", "hipM", "shM", "v", "Trunk")]); }
     const T = S[ffc.side]; add(ffc.td, "Plant step", [seg("ffctrunk", "hipM", "shM", "v", "Trunk"), o.view !== "side" ? ang("kvrPlant", "knL", "hipM", "knR", "Knees") : null]); }
+  else if (mode === "hurdle" && OUT.hurdle) { const { tk, ld, apex } = OUT.hurdle; add(tk.to, "Take-off", [seg("hTrunk", "hipM", "shM", "v", "Trunk")]); add(apex, "Over the hurdle", []); add(ld.td, "Landing", []); }
+  else if (mode === "takeoff" && OUT.takeoff) { const tk = OUT.takeoff.tk, T = S[tk.side]; add(tk.td, "Plant", [ang("toKneeTD", T.hip, T.kn, T.an, "Knee"), seg("toTrunkTD", "hipM", "shM", "v", "Trunk")]); add(tk.to, "Take-off", []); }
+  else if (mode === "racewalk" && OUT.steps && OUT.steps.length) { const st = OUT.steps[0], T = S[st.side]; add(st.td, "First contact", [ang("rwKneeTD", T.hip, T.kn, T.an, "Knee")]); }
+  else if (mode === "throw" && OUT.release != null) { add(OUT.release, "Release", []); }
   else { const ev = (OUT.events || []).slice(-1)[0]; add(ev ? ev.td : Math.round(OUT.n / 2), "Key moment", []); }
-  return specs.slice(0, 4);
+  return specs.slice(0, 18);
 }
 function ptOf(id, i) { const X = OUT.X, Y = OUT.Y, mid = (a, b) => [(X[a][i] + X[b][i]) / 2, (Y[a][i] + Y[b][i]) / 2];
   if (id === "hipM") return mid(23, 24); if (id === "shM") return mid(11, 12); if (id === "com") return [OUT.com.x[i], OUT.com.y[i]];
@@ -451,14 +512,23 @@ async function keyframes() {
     if (tok !== kfToken) return;
     if (haveVid) await seek(vid, MAP[sp.i]);
     const url = renderStill(haveVid ? vid : null, RAW.W, RAW.H, id => ptOf(id, sp.i), sp.items, `${sp.title} · frame ${sp.i + 1} · ${(sp.i / OUT.fps * 1000).toFixed(0)} ms`);
-    KF.push({ title: sp.title, i: sp.i, url, items: sp.items.map(it => ({ label: it.label, m: it.m })) });
+    KF.push({ title: sp.title, phase: sp.phase, i: sp.i, url, items: sp.items.map(it => ({ label: it.label, m: it.m })) });
   }
   if (tok !== kfToken) return; kfShow(); if (haveVid) goFrame(keep);
 }
+function startTimeline() { if (!OUT || !OUT.block) return ""; const b = OUT.block, fs = OUT.fps, ms = i => Math.round((i - b.onset) / fs * 1000), ST = OUT.steps || [];
+  const ev = []; if (b.marks >= 0) ev.push(["On your marks", ms(b.marks), b.marks]); ev.push(["Set (last still frame)", ms(b.set), b.set], ["First movement", 0, b.onset]);
+  if (b.rearOff >= 0) ev.push(["Rear foot off", ms(b.rearOff), b.rearOff]); ev.push(["Block exit", ms(b.frontOff), b.frontOff]);
+  ST.forEach((st, k) => ev.push([`Step ${k + 1} ${st.side} · contact ${Math.round(st.tc * 1000)} ms${isFinite(st.tf) ? ` · flight ${Math.round(st.tf * 1000)} ms` : ""}`, ms(st.td), st.td]));
+  return `<div class="tl">${ev.map(e => `<button class="tlb" data-go="${e[2]}"><b>${e[1] == null ? "—" : e[1] + " ms"}</b><span>${esc(e[0])}</span></button>`).join("")}</div>
+    <p class="note">Start timeline — times from the first movement. Tap any event to open it in the Viewer.</p>`; }
 function kfShow() { const card = $("kfCard"); if (!card) return; if (!KF.length) { card.hidden = true; return; } card.hidden = false;
-  $("kf").innerHTML = KF.map(k => `<figure class="kff"><img src="${k.url}" alt="${esc(k.title)} with joint angles marked"><figcaption><b>${esc(k.title)}</b> ${k.items.map(it => { const m = it.m, st = m.implausible ? "implaus" : m.status || "info";
-    return `<span class="tag ${st}">${esc(it.label)} ${fmt(m.value, m.unit === "m" ? 2 : m.dp ?? 0)}${m.unit === "°" ? "°" : " " + esc(m.unit || "")}</span>`; }).join(" ")}</figcaption></figure>`).join("")
-    + `<p class="note">Red = work on, amber = watch, green = on target, grey = couldn't be measured reliably. Dashed lines are the vertical/horizontal reference.</p>`; }
+  const tl = $("kfTime"); if (tl) { tl.innerHTML = startTimeline(); tl.querySelectorAll("[data-go]").forEach(x => x.onclick = () => { show("viewer"); goFrame(+x.dataset.go); }); }
+  let ph = null;
+  $("kf").innerHTML = KF.map(k => { const head = k.phase && k.phase !== ph ? `<h3 class="kfph">${esc(k.phase)}</h3>` : ""; ph = k.phase || ph;
+    return head + `<figure class="kff"><img src="${k.url}" alt="${esc(k.title)} with joint angles marked"><figcaption><b>${esc(k.title)}</b> ${k.items.map(it => { const m = it.m, st = m.implausible ? "implaus" : m.status || "info";
+    return `<span class="tag ${st}">${esc(it.label)} ${fmt(m.value, m.unit === "m" ? 2 : m.dp ?? 0)}${m.unit === "°" ? "°" : " " + esc(m.unit || "")}</span>`; }).join(" ")}</figcaption></figure>`; }).join("")
+    + `<p class="note" style="grid-column:1/-1">Red = work on, amber = watch, green = on target, grey/blue = measured, no target. Dashed lines are the vertical/horizontal reference.</p>`; }
 
 
 /* ---------- angles on any single frame (photo or pinned video frame) ---------- */
