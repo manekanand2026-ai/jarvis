@@ -226,7 +226,9 @@ function contacts(c, ground, thr) {
       if (ok && c.o.camera !== "pan") ok = Math.abs(vf[i]) < Math.max(.35 * vRef, .6);
       on.push(ok); }
     for (let k = 0; k < 2; k++) for (let i = 1; i < c.n - 1; i++) if (!on[i] && on[i - 1] && (on[i + 1] || on[Math.min(c.n - 1, i + 2)])) on[i] = true;  // fill 1–2 frame holes
-    for (const [a, b] of runs(on)) { if (b - a + 1 < 2) continue;
+    for (let [a, b] of runs(on)) { if (b - a + 1 < 2) continue;
+      // the speed gate finds the contact; its edges come from foot height only (smoothing blurs foot speed at landing/toe-off)
+      while (a > 0 && !on[a - 1] && isNum(h[a - 1]) && h[a - 1] < thr) a--; while (b < c.n - 1 && !on[b + 1] && isNum(h[b + 1]) && h[b + 1] < thr) b++;
       // refine: touchdown = foot has settled (within 2 cm of this contact's lowest point); toe-off = toe leaves its lowest level
       const mh = minOf(h.slice(a, b + 1)), mt = minOf(ht.slice(a, b + 1));
       let td = a; while (td < b && h[td] > mh + tight) td++;
@@ -338,6 +340,12 @@ function blockStart(c, out) {
   let onset = drive; const still = i => Math.hypot(relV[i], vu[i]) < .12;
   while (onset > 1 && drive - onset < fs * .25 && !still(onset - 1)) onset--;
   const set = Math.max(0, onset - 1);
+  if (onset < Math.max(2, fs * .08) || !still(set)) {   // no still 'set' before the drive: the clip began after the gun
+    c.warn.push("The clip starts after the athlete was already moving, so the 'set' position and block phase can't be measured. Start recording in 'set' (before the gun). The steps below are still analysed.");
+    const ground = groundLine(c, ["L", "R"]); out.ground = ground; const cs = contacts(c, ground, .055 * c.legLen).filter(x => !x.edge);
+    out.events = cs.map(x => ({ side: x.side, td: x.td, to: x.to, auto: true }));
+    if (cs.length) { runningFromEvents(c, out, cs, c.REFS.sprint_accel || {}); out.steps.forEach((x, k) => x.phase = k < 4 ? "first" : "later"); }
+    return; }
   // 'On your marks': an earlier still position with the CoM clearly lower than in 'set'
   let marks = -1; { let j = set; while (j > 0 && still(j)) j--;               // skip the set hold
     if (j > 2) { let lo = Infinity, li = -1; for (let i = 0; i <= j; i++) if (com.u[i] < lo) { lo = com.u[i]; li = i; } if (li >= 0 && com.u[set] - lo > .05) { marks = li; for (let i = li; i <= j; i++) if (com.u[i] < lo + .01) marks = i; } } }
@@ -649,8 +657,8 @@ function racewalk(c, out) {
   out.steps = steps.map(x => Object.assign({ tc: (x.to - x.td + 1) / fs }, x));
   const fl = steps.map(x => x.flight).filter(isNum), worst = maxOf(fl);
   metric(out, "rwFlight", "Longest flight (loss of contact)", worst, "s", { dp: 3, extra: "< 0.033 s rarely seen by judges · ≥ 0.060 s seen by nearly all" });
-  metric(out, "rwKneeTD", "Knee at first contact (180 = straight)", minOf(steps.map(x => x.kneeTD)), "°", { dp: 0 });
-  metric(out, "rwKneeVert", "Straightest-required phase: lowest knee angle contact → vertical", minOf(steps.map(x => x.kneeVert)), "°", { dp: 0 });
+  metric(out, "rwKneeTD", "Knee at first contact (180 = straight, median of steps)", median(steps.map(x => x.kneeTD)), "°", { dp: 0, extra: `Most bent step: ${minOf(steps.map(x => x.kneeTD)).toFixed(0)}°` });
+  metric(out, "rwKneeVert", "Lowest knee angle contact → vertical (median of steps)", median(steps.map(x => x.kneeVert)), "°", { dp: 0, extra: `Most bent step: ${minOf(steps.map(x => x.kneeVert)).toFixed(0)}° — check that step in the Viewer` });
   const vx = mean(com.vf.slice(cs[0].td, cs[cs.length - 1].to)); if (o.camera !== "pan") metric(out, "v", "Speed", vx, "m/s", { dp: 2, extra: `${(vx * 3.6).toFixed(1)} km/h` });
   metric(out, "cadence", "Cadence", 60 / mean(steps.slice(0, -1).map((x, i) => (steps[i + 1].td - x.td) / fs)), "spm", { dp: 0 });
   const red = worst >= .06 || minOf(steps.map(x => x.kneeVert)) < 170, amber = worst >= .033 || minOf(steps.map(x => x.kneeVert)) < 177;

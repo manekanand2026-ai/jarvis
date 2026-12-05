@@ -100,6 +100,12 @@ Video biomechanics on the phone. Open from the "Biomech Lab →" link in the Jar
 - **📌 Add this frame to report** (Viewer): pins any video frame, marked up the same way, into Key positions.
 - Key-position stills, photo checks and pinned frames all use one renderer on the real image, cropped around the athlete; Export full data keeps the marked stills.
 
+### Biomech Lab v3.2 (5 Dec 2026) — test-and-fix release
+- Contact times: edges now come from foot height, so fixed-camera block/acceleration clips no longer read contacts ~20 ms short (now within 1 frame of truth).
+- Block start: a clip that begins after the gun now says so and still analyses every step (no more 0-second block times).
+- Race walk: knee angles use the median of all steps (one noisy frame can't fail an athlete); the most bent step is listed to check.
+- Decathlon/heptathlon show only their own movements.
+
 ### Biomech Lab v3.1 (5 Dec 2026) — complete start-to-sprint report
 - Start detection rebuilt: finds "On your marks", the still "set" hold and the real first movement, measured against the front block foot so it works with a panning camera (previously the rise from marks to set was taken as the start).
 - Foot-leaves-block needs a sustained toe movement (no more 1-frame block times).

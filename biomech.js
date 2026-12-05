@@ -117,13 +117,14 @@ const EVT_TILES = {
   RW: ["racewalk", "lift"], LJ: ["takeoff", "sprint_accel", "sprint_maxv", "jump", "dropjump", "lift"], TJ: ["takeoff", "sprint_accel", "sprint_maxv", "jump", "dropjump", "lift"],
   HJ: ["takeoff", "sprint_accel", "jump", "dropjump", "lift"], PV: ["takeoff", "sprint_accel", "sprint_maxv", "lift"],
   SP: ["throw", "jump", "lift"], DT: ["throw", "jump", "lift"], HT: ["throw", "jump", "lift"], JT: ["throw", "sprint_accel", "jump", "lift"],
-  DEC: ALLMODES, HEP: ALLMODES, GEN: ALLMODES };
+  DEC: ["sprint_block", "sprint_accel", "sprint_maxv", "hurdle", "takeoff", "distance", "jump", "dropjump", "lift", "throw"],
+  HEP: ["sprint_block", "sprint_accel", "sprint_maxv", "hurdle", "takeoff", "distance", "jump", "dropjump", "lift", "throw"], GEN: ALLMODES };
 const EVNOTE = { "100": "Block start → acceleration → max velocity.", "200": "As 100 m; film the bend from the inside for curve running.", "400": "Sprint phases plus running economy late in the race.",
   "100H": "Block start (8 steps to H1) and hurdle clearance: 60:40 take-off:landing, low CoM rise.", "110H": "Block start (7–8 steps to H1) and hurdle clearance: take-off ~2.0–2.2 m, low CoM rise.", "400H": "Hurdle clearance on both legs and the stride pattern between hurdles.",
   "3000SC": "Running economy plus barrier clearance (use Hurdle clearance).", RW: "Legality first: no visible loss of contact, straight knee from contact to vertical.",
   LJ: "Approach speed, penultimate lowering, take-off angle and speed kept.", TJ: "Hop–step–jump: speed kept in each contact, step ≈30% of the total.", HJ: "Last steps, plant and vertical take-off velocity (film side-on to the take-off).",
   PV: "Approach speed and take-off (film side-on to the box).", SP: "Kinematic sequence and release (film side-on to the throw).", DT: "Kinematic sequence and release.", HT: "Kinematic sequence and release.", JT: "Approach, block and release.",
-  DEC: "All movements available.", HEP: "All movements available.", GEN: "All movements available." };
+  DEC: "Decathlon: 100 m, 400 m, 110 mH, long jump, high jump, pole vault, shot, discus, javelin, 1500 m.", HEP: "Heptathlon: 100 mH, 200 m, 800 m, long jump, high jump, shot, javelin.", GEN: "All movements available." };
 $("event").innerHTML = EVENTS.map(([g, l]) => `<optgroup label="${g}">${l.map(([k, t]) => `<option value="${k}">${t}</option>`).join("")}</optgroup>`).join("");
 $("event").value = B.last.event || "100";
 $("event").addEventListener("change", () => { B.last.event = $("event").value; persist(); const ok = EVT_TILES[$("event").value] || ALLMODES; if (!ok.includes($("mode").value)) $("mode").value = ok[0]; modeUI(); });
@@ -433,7 +434,7 @@ function kfSpecs() {
     if (b.rearOff >= 0) add(b.rearOff, "Rear foot leaves the block", [I("ang", F.hip, F.kn, F.an, sv(incK(b.front, b.rearOff), "°"), "Front knee"), I("seg", "hipM", "shM", "h", sv(90 - AN.trunk[b.rearOff], "°"), "Trunk"), I("ang", "knL", "hipM", "knR", sv(Math.abs(AN.sep[b.rearOff]), "°"), "Thigh split")], ph);
     add(b.frontOff, "Block exit (front foot off)", [seg("pushAng", F.toe, "com", "h", "Push-off"), seg("trunkExit", "hipM", "shM", "h", "Trunk"), ang("frontKneeExit", F.hip, F.kn, F.an, "Front knee")], ph);
     stepsSeq(RA.sprint_accel || {}, 4, false, "First 4 steps — acceleration"); }
-  else if (/sprint_accel|sprint_maxv|distance/.test(mode) && OUT.steps && OUT.steps.length) stepsSeq(RA[mode] || {}, 2, true, mode === "sprint_accel" ? "Acceleration steps" : mode === "sprint_maxv" ? "Max-velocity steps" : "Running steps");
+  else if (/sprint_block|sprint_accel|sprint_maxv|distance/.test(mode) && OUT.steps && OUT.steps.length) stepsSeq(RA[mode === "sprint_block" ? "sprint_accel" : mode] || {}, mode === "sprint_block" ? 4 : 2, mode !== "sprint_block", /sprint_accel|sprint_block/.test(mode) ? "Acceleration steps" : mode === "sprint_maxv" ? "Max-velocity steps" : "Running steps");
   else if (mode === "jump" && OUT.jump) { const N = S[OUT.near];
     add(OUT.jump.bottom, "Bottom of countermovement", [ang("kneeBot", N.hip, N.kn, N.an, "Knee"), ang("hipBot", N.sh, N.hip, N.kn, "Hip"), seg("trunkBot", "hipM", "shM", "v", "Trunk"), o.view !== "side" ? ang("kvr", "knL", "hipM", "knR", "Knees") : null]);
     add(OUT.jump.flight[0], "Take-off", []); add(Math.min(OUT.n - 1, OUT.jump.flight[1] + 1), "Landing", [ang("kneeLand", N.hip, N.kn, N.an, "Knee")]); }
