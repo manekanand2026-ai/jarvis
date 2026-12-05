@@ -75,3 +75,9 @@ Video biomechanics on the phone. Open from the "Biomech Lab →" link in the Jar
 ### Biomech Lab v1.3 (4 Dec 2026)
 - Fix: with other people in the video, Jarvis no longer jumps to them. Detects up to 5 people per frame and runs a multi-person tracker (each person keeps an identity with a predicted path); only the chosen athlete is analysed. Frames where the athlete is hidden are left out rather than switched.
 - New "👤 Pick the athlete" under the video preview: tap the athlete at the start frame (default = tallest person). The report says how many frames had other people and how many the athlete was hidden.
+
+### Biomech Lab v2.0 (5 Dec 2026)
+- New: Block start mode — set-position angles (front/rear knee and hip, trunk, shoulders vs hands, CoM height), movement onset, rear-foot and front-foot block exit, block time, rear push share, block velocity, block power, push-off angle, trunk/front knee at exit, then first-step analysis.
+- New: Team sport change of direction / deceleration — approach speed, braking time, average/peak deceleration, exit speed, video COD time (2.5 m in and out), penultimate and plant step contact time / knee bend / trunk lean; front view: knee/ankle width ratio and sideways trunk lean on the plant.
+- New design: Solar Forge gold + cyan HUD theme, movement tiles with line-art athletes, report hero with technique index ring, headline KPI cards and "biggest lever", phone-friendly measurement cards, floating glass navigation.
+- Safety: contacts under 60 ms flagged as unrealistic.

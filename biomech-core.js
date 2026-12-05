@@ -86,6 +86,7 @@ const REF = {
     kneeTD: { lo: 12, hi: 35, unit: "°", note: "Knee bend at touchdown — very straight knee = harsh landing" },
     tcSym: { lo: 0, hi: 5, unit: "%", better: "lower" }
   },
+  sprint_block: { rearKneeSet: { lo: 90, hi: 135, unit: "°", note: "Elite range is wide; ~90° rear knee gave the highest block velocity in one study" }, frontKneeSet: { lo: 85, hi: 115, unit: "°" }, btime: { lo: .30, hi: .40, unit: "s" } },
   jump: { kvr: { lo: .8, hi: 2, unit: "ratio", better: "higher", note: "Knee/ankle width ratio (front view) — below ~0.8 = knees caving in (screening only)" } },
   lift: { vloss: { lo: 0, hi: 20, unit: "%", better: "lower", note: "Velocity loss across the set" } },
   general: { sym: { lo: 0, hi: 10, unit: "%", better: "lower", note: "Left/right difference" } }
@@ -103,7 +104,7 @@ function analyse(raw, opt) {
   const REFS = mergeRef(REF, o.ref);
   const n = raw.frames.length, fs = o.fps, W = raw.W, H = raw.H, warn = [];
   if (n < 10) throw new Error("Too few frames with a person detected.");
-  const fc = o.cutoff > 0 ? o.cutoff : { sprint_maxv: 14, sprint_accel: 12, distance: 10, jump: 10, dropjump: 14, lift: 6, throw: 16, kick: 16, any: 10 }[o.mode] || 10;
+  const fc = o.cutoff > 0 ? o.cutoff : { sprint_block: 14, cod: 10, sprint_maxv: 14, sprint_accel: 12, distance: 10, jump: 10, dropjump: 14, lift: 6, throw: 16, kick: 16, any: 10 }[o.mode] || 10;
   const fcU = Math.min(fc, fs * 0.4);
   if (fc > fs * 0.4) warn.push(`Frame rate ${fs} fps limits smoothing to ${fcU.toFixed(1)} Hz — use slow-motion (120–240 fps) for running and jumps.`);
   // landmark tracks in pixels, smoothed
@@ -159,6 +160,8 @@ function analyse(raw, opt) {
   const out = { n, fps: fs, cutoff: fcU, mpp, dir, legLen, near, travel, angles: A, com, X, Y, warnings: warn, metrics: [], steps: [], events: [], cues: [], series: {} };
   const mode = o.mode;
   if (mode === "sprint_maxv" || mode === "sprint_accel" || mode === "distance") running(ctx, out);
+  else if (mode === "sprint_block") blockStart(ctx, out);
+  else if (mode === "cod") cod(ctx, out);
   else if (mode === "jump" || mode === "dropjump") jump(ctx, out);
   else if (mode === "lift") lift(ctx, out);
   else if (mode === "throw" || mode === "kick") sequence(ctx, out);
@@ -241,6 +244,7 @@ function runningFromEvents(c, out, cs, ref) {
     }
     out.steps.push(st);
   }
+  if (out.steps.some(x => x.tc < .06)) c.warn.push("A ground contact under 60 ms was found — not physically realistic. Check the contacts in the Viewer and correct them.");
   const S = out.steps, by = (k, side) => mean(S.filter(x => !side || x.side === side).map(x => x[k]));
   const addM = (key, label, unit, refKey, fmt, sym) => { const v = by(key), L = by(key, "L"), R = by(key, "R");
     metric(out, key, label, v, unit, { L, R, sym: sym ? symIdx(L, R) : NaN, ref: ref[refKey || key], status: grade(v, ref[refKey || key]), dp: fmt }); };
@@ -254,7 +258,7 @@ function runningFromEvents(c, out, cs, ref) {
   addM("kneeYield", "Knee yield in stance (extra bend after touchdown)", "°", null, 0, true);
   addM("hipTO", "Hip angle at toe-off (− = extension)", "°", null, 0); addM("trunkTD", "Trunk lean at touchdown", "°", null, 0); addM("trunkTO", "Trunk lean at toe-off", "°", null, 0);
   addM("sepTD", "Thigh separation at touchdown", "°", null, 0); addM("sepTO", "Thigh separation at toe-off", "°", null, 0);
-  if (o.mode === "sprint_accel") addM("trunkShin", "Trunk minus shin angle at touchdown (0 = parallel)", "°", null, 0);
+  if (o.mode === "sprint_accel" || o.mode === "sprint_block") addM("trunkShin", "Trunk minus shin angle at touchdown (0 = parallel)", "°", null, 0);
   addM("footBack", "Foot backward speed vs CoM just before touchdown", "m/s", null, 2); addM("thighW", "Thigh angular velocity at touchdown (− = retracting)", "°/s", null, 0);
   addM("osc", "CoM vertical oscillation", "m", "comOsc", 3);
   addM("fAvg", "Mean vertical force in stance (impulse balance)", "× BW", null, 2); addM("fmaxBW", "Peak vertical force (spring-mass estimate)", "× BW", null, 2);
@@ -268,6 +272,102 @@ function springMass(m, v, tc, tf, L) { // Morin et al. 2005
   const r = { fmaxBW: Fmax / (m * G), dyc: dy, kvert: Fmax / dy / 1000 };
   if (v > 0 && L > v * tc / 2) { const dL = L - Math.sqrt(L * L - (v * tc / 2) ** 2) + dy; r.kleg = Fmax / dL / 1000; }
   return r;
+}
+
+/* ---------- block start (side-on, fixed camera) ---------- */
+/* Set position → movement onset → rear foot and front foot leave the blocks → first steps.
+   Block velocity (CoM horizontal speed at block exit) is the usual measure of start performance (Bezodis et al. 2019). */
+function blockStart(c, out) {
+  const { o, A, com, fs, n } = c, ref = c.REFS.sprint_block || {}, mass = o.mass || 70;
+  const f0 = median(com.f.slice(0, Math.max(3, Math.round(fs * .15))));
+  let onset = -1; for (let i = 1; i < n; i++) if (com.f[i] - f0 > .02 && com.vf[i] > .15) { onset = i; break; }
+  if (onset < 0) { c.warn.push("No start movement found. Begin the clip with the athlete still in the set position, filmed side-on."); return; }
+  const sp = i => Math.hypot(com.vf[i], com.vu[i]); while (onset > 1 && sp(onset - 1) > .06) onset--;   // first movement in any direction
+  const set = Math.max(0, onset - 1);
+  const front = footLow(c, "L", set).mid > footLow(c, "R", set).mid ? "L" : "R", rear = front === "L" ? "R" : "L";
+  const leave = s => { const p0 = footLow(c, s, set); for (let i = onset; i < n; i++) { const p = footLow(c, s, i); if (Math.hypot(p.mid - p0.mid, p.u - p0.u) > .04) return Math.max(onset, i - 1); } return -1; };
+  const rearOff = leave(rear), frontOff = leave(front);
+  if (frontOff < 0) { c.warn.push("The front foot never left the block in this clip — film a little longer after the start."); return; }
+  const inc = (s, k, i) => 180 - A[s][k][i];                // included angle (180 = straight), as reported in start research
+  const shM = i => (c.F(11, i) + c.F(12, i)) / 2, wrM = i => (c.F(15, i) + c.F(16, i)) / 2;
+  const bt = (frontOff - onset) / fs, vb = com.vf[frontOff], toe = { f: c.F(SIDES[front].toe, frontOff), u: c.U(SIDES[front].toe, frontOff) };
+  const push = Math.atan2(com.u[frontOff] - toe.u, com.f[frontOff] - toe.f) * R2D;
+  out.block = { set, onset, rearOff, frontOff, front, rear };
+  const M = (k, l, v, u, dp, extra) => metric(out, k, l, v, u, Object.assign({ dp, ref: ref[k], status: grade(v, ref[k]) }, extra || {}));
+  M("bvel", "Block velocity (CoM speed leaving the blocks)", vb, "m/s", 2, { extra: "Main measure of start performance — compare with the athlete's own best" });
+  M("btime", "Block time (first movement → front foot off)", bt, "s", 3);
+  if (rearOff >= 0) M("rtime", "Rear-foot push time", (rearOff - onset) / fs, "s", 3, { extra: `${((rearOff - onset) / (frontOff - onset) * 100).toFixed(0)}% of block time` });
+  M("bpow", "Block power (average horizontal, per kg)", .5 * vb * vb / bt, "W/kg", 1, { extra: "½·v² ÷ block time" });
+  M("rearKneeSet", "Rear knee angle in 'set' (180 = straight)", inc(rear, "knee", set), "°", 0);
+  M("frontKneeSet", "Front knee angle in 'set'", inc(front, "knee", set), "°", 0);
+  M("frontHipSet", "Front hip angle in 'set' (trunk–thigh)", inc(front, "hip", set), "°", 0);
+  M("rearHipSet", "Rear hip angle in 'set'", inc(rear, "hip", set), "°", 0);
+  M("trunkSet", "Trunk to horizontal in 'set' (+ = hips above shoulders)", A.trunk[set] - 90, "°", 0);
+  M("shHands", "Shoulders ahead of hands in 'set'", (shM(set) - wrM(set)) * 100, "cm", 0);
+  M("comSet", "Centre of mass height in 'set'", com.u[set], "m", 2);
+  M("pushAng", "Push-off angle at block exit (toe → CoM vs ground)", push, "°", 0);
+  M("trunkExit", "Trunk angle to horizontal at block exit", 90 - A.trunk[frontOff], "°", 0);
+  M("frontKneeExit", "Front knee angle at block exit", inc(front, "knee", frontOff), "°", 0);
+  const ri = inc(rear, "knee", set);
+  if (ri > (ref.rearKneeSet ? ref.rearKneeSet.hi : 135)) out.cues.push({ s: "info", t: `Rear knee is ${ri.toFixed(0)}° in 'set'. Elite sprinters use a wide range, but one study found a more bent rear knee (~90°) gave higher block velocity than 115–135°. Try moving the rear block closer and compare block velocity.`, d: ["Block spacing trials (medium spacing, ~45% of leg length)", "Rear-leg push drills (single-leg block starts)"] });
+  if (rearOff >= 0 && (rearOff - onset) / (frontOff - onset) < .35) out.cues.push({ s: "warn", t: "Rear leg leaves very early — little push from the rear block. Cue 'push both blocks, rear leg finishes the push'.", d: ["Banded rear-leg drives from blocks", "Med-ball start throws"] });
+  if (90 - A.trunk[frontOff] > 60) out.cues.push({ s: "warn", t: "Trunk pops up at block exit. Cue 'stay long through the front leg'.", d: ["Push-up starts", "Sled starts"] });
+  // first steps after block exit, reusing the running engine
+  const ground = groundLine(c, ["L", "R"]); out.ground = ground;
+  const cs = contacts(c, ground, .055 * c.legLen).filter(x => x.td > frontOff && !x.edge).slice(0, 4);
+  out.events = cs.map(x => ({ side: x.side, td: x.td, to: x.to, auto: true })).concat([{ side: "B", td: onset, to: frontOff, auto: true, label: "Block phase" }]);
+  if (cs.length >= 1) runningFromEvents(c, out, cs, c.REFS.sprint_accel || {});
+  else c.warn.push("First steps weren't found — keep the first 2–3 steps in frame for touchdown and contact analysis.");
+}
+
+/* ---------- team sport: change of direction / deceleration ---------- */
+/* Side-on: approach speed, braking, turn, re-acceleration, video COD time; penultimate (PFC) and final foot contact (FFC).
+   Front view: knee alignment and lateral trunk lean at the plant. Faster 180° turners show deeper PFC hip/knee/ankle flexion (Dos'Santos et al. 2020). */
+function cod(c, out) {
+  const { o, A, com, fs, n } = c, side = o.view === "side";
+  const vx = com.vf.map(v => v * c.dir);
+  let pk = 0; for (let i = 0; i < n * .65; i++) if (Math.abs(vx[i]) > Math.abs(vx[pk])) pk = i;
+  const sg = Math.sign(vx[pk]) || 1, v = vx.map(x => x * sg), x = com.f.map(f => f * c.dir * sg);
+  let turn = -1; for (let i = pk; i < n; i++) if (v[i] <= 0) { turn = i; break; }
+  const ground = groundLine(c, ["L", "R"]); out.ground = ground;
+  const cs = contacts(c, ground, .055 * c.legLen).filter(q => !q.edge);
+  out.events = cs.map(q => ({ side: q.side, td: q.td, to: q.to, auto: true }));
+  if (side) {
+    metric(out, "vin", "Approach speed (peak)", v[pk], "m/s", { dp: 2 });
+    const end = turn >= 0 ? turn : n - 1, acc = deriv(lowpass(v, Math.min(5, fs * .2), fs), fs);   // 5 Hz on speed before differentiating
+    metric(out, "tdec", turn >= 0 ? "Braking time (peak speed → stopped)" : "Braking time (peak → lowest speed)", (end - pk) / fs, "s", { dp: 2 });
+    metric(out, "adec", "Average deceleration", (v[pk] - v[end]) / ((end - pk) / fs || 1), "m/s²", { dp: 1 });
+    metric(out, "apk", "Peak deceleration", -minOf(acc.slice(pk, end + 1)), "m/s²", { dp: 1 });
+    if (turn >= 0) { const after = v.slice(turn, Math.min(n, turn + Math.round(fs * 1.5))).map(q => -q), ex = maxOf(after);
+      metric(out, "vout", "Exit speed (within 1.5 s of the turn)", ex, "m/s", { dp: 2 });
+      if (o.camera !== "pan") { const d = o.codDist || 2.5, tx = x[turn]; let a = -1, b = -1;
+        for (let i = turn; i >= 0; i--) if (x[i] <= tx - d) { a = i; break; } for (let i = turn; i < n; i++) if (x[i] <= tx - d) { b = i; break; }
+        if (a >= 0 && b >= 0) metric(out, "codT", `COD time (${d} m in and out, video)`, (b - a) / fs, "s", { dp: 2, extra: "Approximate — use gates for testing" }); } }
+  }
+  // final and penultimate foot contacts
+  let ffcI = -1; if (turn >= 0) ffcI = cs.findIndex(q => q.td <= turn + 1 && q.to >= turn - 1);
+  if (ffcI < 0 && turn >= 0) { let bd = Infinity; cs.forEach((q, i) => { const d = Math.abs(q.td - turn); if (q.td <= turn && d < bd) { bd = d; ffcI = i; } }); }
+  if (ffcI < 0 && !side) { let bd = -1; cs.forEach((q, i) => { const d = q.to - q.td; if (d > bd) { bd = d; ffcI = i; } }); }   // front view: longest contact = plant
+  if (ffcI < 0) { c.warn.push("The plant (final foot contact) wasn't found — keep both feet in view through the turn."); return; }
+  const ffc = cs[ffcI], pfc = cs.slice(0, ffcI).reverse().find(q => q.side !== ffc.side);
+  const lean = i => A.trunk[i] * c.dir * sg;
+  const desc = (q, tag, name) => { let km = -Infinity; for (let i = q.td; i <= q.to; i++) km = Math.max(km, A[q.side].knee[i]);
+    metric(out, tag + "tc", `${name} contact time (${q.side})`, (q.to - q.td + 1) / fs, "s", { dp: 3 });
+    metric(out, tag + "knee", `${name} max knee bend`, km, "°", { dp: 0 });
+    if (side) metric(out, tag + "trunk", `${name} trunk lean (− = leaning back)`, lean(q.td), "°", { dp: 0 }); return km; };
+  const pk1 = pfc ? desc(pfc, "pfc", "Penultimate step") : NaN, fk = desc(ffc, "ffc", "Plant step");
+  out.cod = { pk, turn, ffc, pfc };
+  if (!side) { const ratio = i => Math.abs(c.X[25][i] - c.X[26][i]) / Math.max(1, Math.abs(c.X[27][i] - c.X[28][i]));
+    let r = Infinity, lat = 0; for (let i = ffc.td; i <= ffc.to; i++) { r = Math.min(r, ratio(i));
+      const sx = (c.X[11][i] + c.X[12][i]) / 2, hx = (c.X[23][i] + c.X[24][i]) / 2, sy = (c.Y[11][i] + c.Y[12][i]) / 2, hy = (c.Y[23][i] + c.Y[24][i]) / 2;
+      lat = Math.max(lat, Math.abs(Math.atan2(sx - hx, hy - sy) * R2D)); }
+    const kref = c.REFS.jump.kvr; metric(out, "kvrPlant", "Knee/ankle width ratio on the plant", r, "", { dp: 2, ref: kref, status: grade(r, kref) });
+    metric(out, "latLean", "Max sideways trunk lean on the plant", lat, "°", { dp: 0 });
+    if (r < kref.lo) out.cues.push({ s: "warn", t: "Knee caves in on the plant — a known knee-load risk pattern when cutting. Screen and coach the plant position.", d: ["Deceleration drills: 3-step stop with knee over toes", "Lateral band walks / hip abductor strength", "Single-leg landing holds"] });
+    if (lat > 20) out.cues.push({ s: "info", t: `Trunk leans ${lat.toFixed(0)}° sideways on the plant. Leaning toward the new direction helps the turn; leaning away over the plant leg raises knee load.`, d: [] }); }
+  if (pfc && fk > 0 && pk1 < fk * .8) out.cues.push({ s: "warn", t: "Most of the braking happens on the plant step. Faster turners sink lower on the penultimate step — cue 'brake early, get low on the step before'.", d: ["Penultimate-step deceleration drills", "Eccentric squats / drop-and-stick", "505 with emphasis on the preparatory step"] });
+  if (side && turn < 0) c.warn.push("No full reversal found — scored as a deceleration (stop) only.");
+  if (!out.cues.length) out.cues.push({ s: "ok", t: "No red flags against the current bands — track these numbers over time and compare left vs right turns.", d: [] });
 }
 
 /* ---------- jumps ---------- */
@@ -469,7 +569,7 @@ function cuesRunning(c, out) {
     if (shin.status === "bad" && shin.value > shin.ref.hi) push("warn", "Shin leans well forward at touchdown at top speed — foot may be striking late/behind. Check that the athlete isn't still accelerating in this clip.", []);
     const ft = m("thighW"); if (isNum(ft.value) && ft.value > 0) push("warn", "Thigh is still swinging forward at touchdown (no retraction). Cue: 'pull the foot back down' just before contact.", ["Ankle-pop scissors", "Wicket runs", "Straight-leg bounds"]);
   }
-  if (mode === "sprint_accel") {
+  if (mode === "sprint_accel" || mode === "sprint_block") {
     if (tdd.status === "warn" || tdd.status === "bad") push(tdd.status, `Foot lands ${(tdd.value * 100).toFixed(0)} cm in front of the centre of mass in early acceleration. Cue: 'push the ground back', 'land under/behind the hips'.`, ["Wall drill (marching → switches)", "Heavy sled pushes/pulls (>50% BM for speed-strength)", "Falling starts", "Hill sprints 10–20 m"]);
     if (shin.status === "warn" || shin.status === "bad") push(shin.status, `Shin is fairly upright at touchdown (${shin.value.toFixed(0)}°). Early steps want a forward-leaning shin so force points backwards.`, ["Wall drill", "Resisted marches", "Sled sprints"]);
     if (tr.status === "warn" || tr.status === "bad") push(tr.status, `Trunk is upright at toe-off (${tr.value.toFixed(0)}°) — popping up early. Cue: 'stay low, push long'.`, ["Push-up starts", "Sled sprints", "Med-ball forward throws into sprint"]);

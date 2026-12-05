@@ -8,7 +8,7 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": 
 const num = v => { const x = parseFloat(String(v).replace(",", ".")); return isFinite(x) ? x : NaN; };
 const fmt = (v, dp = 2) => (typeof v === "number" && isFinite(v)) ? v.toFixed(dp) : "–";
 const toast = m => { document.querySelectorAll(".toast").forEach(x => x.remove()); const t = document.createElement("div"); t.className = "toast"; t.textContent = m; document.body.append(t); setTimeout(() => t.remove(), 2600); };
-const MODE_NAME = { fvp: "Sprint F–v profile", sprint_accel: "Sprint acceleration", sprint_maxv: "Sprint max velocity", distance: "Running economy", jump: "Countermovement jump", dropjump: "Drop jump", lift: "Lift (VBT)", throw: "Throw / strike", kick: "Kick", any: "Joint angles" };
+const MODE_NAME = { sprint_block: "Block start", cod: "Change of direction", fvp: "Sprint F–v profile", sprint_accel: "Sprint acceleration", sprint_maxv: "Sprint max velocity", distance: "Running economy", jump: "Countermovement jump", dropjump: "Drop jump", lift: "Lift (VBT)", throw: "Throw / strike", kick: "Kick", any: "Joint angles" };
 
 /* ---------- storage: shares athletes with the Jarvis app (jarvis.v1), keeps its own data ---------- */
 const BKEY = "jarvis.bio.v1";
@@ -35,6 +35,8 @@ document.querySelectorAll("nav button").forEach(b => b.addEventListener("click",
 
 /* ---------- filming guide ---------- */
 const GUIDE = {
+  sprint_block: "<b>Filming:</b> side-on at hip height, 90° to the lane, level with the blocks, 5–8 m away so the set position and the first 2–3 steps fit in frame. Tripod, slow-motion 240 fps. Start recording in 'set' and hold still before the gun/clap.",
+  cod: "<b>Filming:</b> for a 505 or turn, camera side-on to the lane level with the turn line, 6–10 m away, so the last 3 steps in and first 2 out are in frame (speed, braking, penultimate and plant step). Or film from the front to check knee alignment and trunk lean on the plant. 120–240 fps.",
   sprint_accel: "<b>Filming:</b> camera side-on at hip height, 90° to the lane, 6–10 m away so the first 3–5 steps fit in frame. Tripod, slow-motion 240 fps, bright light, tight clothing. Start in frame (blocks or 3-point).",
   sprint_maxv: "<b>Filming:</b> side-on at hip height, 90° to the lane at the 30–40 m mark of a 20 m fly (or 50–60 m of a 60 m). Tripod 10–15 m away so 2–3 full steps cross the frame. 240 fps. If you must pan, enter the timing-gate speed.",
   distance: "<b>Filming:</b> side-on at hip height, 90° to the line of running, at race pace. Tripod, 120–240 fps, 3–4 steps in frame. Treadmill works too (side-on, fixed).",
@@ -45,12 +47,12 @@ const GUIDE = {
   kick: "<b>Filming:</b> 45° front-side view, whole body and ball in frame, 240 fps. Pick the kicking leg.",
   any: "<b>Filming:</b> keep the whole body in frame and the camera still. Side-on for sagittal angles (hip/knee/ankle), front for alignment."
 };
-function modeUI() { const m = $("mode").value;
+function modeUI() { const m = $("mode").value; renderTiles();
   $("filmGuide").innerHTML = GUIDE[m];
   $("wAction").hidden = !/throw|kick/.test(m); $("wTrack").hidden = $("wEx").hidden = $("wLoad").hidden = m !== "lift";
   if (m === "lift") $("filmGuide").innerHTML = EXGUIDE[$("exercise").value] || GUIDE.lift;
   $("wSpeed").hidden = !(/sprint|distance/.test(m) && $("camera").value === "pan");
-  if (/sprint|distance|lift|dropjump/.test(m)) $("view").value = "side"; if (/throw|kick/.test(m)) $("view").value = "front"; }
+  if (/sprint|distance|lift|dropjump|cod/.test(m) && !(m === "cod" && $("view").value === "front")) $("view").value = "side"; if (/throw|kick/.test(m)) $("view").value = "front"; }
 $("mode").addEventListener("change", modeUI); $("exercise").addEventListener("change", modeUI);
 const EXGUIDE = {
   back_squat: "<b>Back squat:</b> camera side-on at hip height, 3–4 m away, whole body and bar in view. Speed is read at the shoulders (the bar sits there). 60 fps is fine. Enter the load so Jarvis can build the load–velocity profile.",
@@ -66,6 +68,31 @@ const EXGUIDE = {
   other: "<b>Any lift:</b> side-on, whole body in view, camera still. Choose where to measure speed (shoulders, hands or hips)."
 }; $("camera").addEventListener("change", modeUI);
 $("fpsPreset").addEventListener("change", () => { const v = $("fpsPreset").value, c = v === "custom"; $("wRec").hidden = $("wPlay").hidden = !c; if (!c) { const [r, p] = v.split("/"); $("rec").value = r; $("play").value = p; } });
+
+
+/* ---------- movement tiles (line-art athletes) ---------- */
+const ICON = {
+  sprint_block: '<line x1="3" y1="32" x2="41" y2="32"/><circle class="hd" cx="34" cy="16" r="3.2"/><path d="M31 18 L19 13 M30 18 L31 31 M19 13 L13 22 L9 31 M19 13 L25 22 L20 31"/>',
+  sprint_accel: '<line x1="3" y1="33" x2="41" y2="33"/><circle class="hd" cx="33" cy="7" r="3.2"/><path d="M30 10 L19 20 M27 13 L33 19 M25 15 L19 11 M19 20 L27 25 L31 32 M19 20 L12 25 L7 21"/>',
+  sprint_maxv: '<line x1="3" y1="33" x2="41" y2="33"/><circle class="hd" cx="24" cy="5" r="3.2"/><path d="M24 8 L22 19 M23 11 L30 16 M23 11 L16 15 M22 19 L31 19 L30 27 M22 19 L17 26 L11 24"/>',
+  distance: '<path d="M3 33 Q22 27 41 33" opacity=".6"/><circle class="hd" cx="23" cy="5" r="3.2"/><path d="M23 8 L22 19 M22.5 11 L28 16 M22.5 11 L17 15 M22 19 L27 25 L25 32 M22 19 L17 25 L13 27"/>',
+  jump: '<line x1="3" y1="34" x2="41" y2="34"/><circle class="hd" cx="22" cy="9" r="3.2"/><path d="M22 12 L22 23 M22 14 L16 5 M22 14 L28 5 M22 23 L18 30 M22 23 L26 30 M35 24 L35 12 M32 15 L35 12 L38 15"/>',
+  dropjump: '<rect x="3" y="20" width="10" height="13"/><line x1="3" y1="33" x2="41" y2="33"/><circle class="hd" cx="28" cy="7" r="3.2"/><path d="M28 10 L28 20 M28 13 L23 8 M28 13 L33 8 M28 20 L25 27 L27 32 M28 20 L31 27 L30 32"/>',
+  lift: '<line x1="3" y1="33" x2="41" y2="33"/><line x1="6" y1="12" x2="38" y2="12"/><rect x="5" y="7" width="3" height="10" class="hd"/><rect x="36" y="7" width="3" height="10" class="hd"/><circle class="hd" cx="22" cy="7" r="3"/><path d="M22 10 L20 20 M17 12 L20 15 M27 12 L24 15 M20 20 L28 24 L24 32 M20 20 L13 25 L17 32"/>',
+  throw: '<line x1="3" y1="33" x2="41" y2="33"/><circle class="hd" cx="18" cy="8" r="3.2"/><circle cx="34" cy="4" r="2.6"/><path d="M19 11 L21 21 M20 13 L28 9 L33 6 M20 13 L13 17 M21 21 L28 27 L30 32 M21 21 L14 27 L10 32"/>',
+  kick: '<line x1="3" y1="33" x2="41" y2="33"/><circle class="hd" cx="14" cy="5" r="3.2"/><circle cx="37" cy="24" r="3"/><path d="M15 8 L17 18 M16 11 L22 14 M16 11 L9 14 M17 18 L16 26 L15 32 M17 18 L26 20 L33 23"/>',
+  cod: '<line x1="3" y1="33" x2="41" y2="33"/><circle class="hd" cx="17" cy="8" r="3.2"/><path d="M18 11 L21 20 M19 13 L25 16 M19 13 L13 15 M21 20 L28 25 L30 32 M21 20 L15 27 L11 26 M33 6 Q41 10 35 16 M35 16 L37 12 M35 16 L31 14"/>',
+  any: '<circle class="hd" cx="22" cy="5" r="3"/><path d="M22 8 L22 20 M22 11 L14 16 L10 22 M22 11 L30 16 L34 22 M22 20 L16 27 L14 34 M22 20 L28 27 L30 34"/><circle cx="14" cy="16" r="1.6" class="hd"/><circle cx="30" cy="16" r="1.6" class="hd"/><circle cx="16" cy="27" r="1.6" class="hd"/><circle cx="28" cy="27" r="1.6" class="hd"/>'
+};
+const TILESET = [
+  ["Sprint", [["sprint_block", "Block start", "Set position, block exit, first steps"], ["sprint_accel", "Acceleration", "0–20 m: shin, trunk, push"], ["sprint_maxv", "Max velocity", "Flying: contact, stiffness"]]],
+  ["Run & team sport", [["distance", "Running economy", "400 m → distance"], ["cod", "Change of direction", "505, cuts, deceleration"]]],
+  ["Jump & gym", [["jump", "Jump (CMJ)", "Height, RSI-mod, power"], ["dropjump", "Drop jump", "Reactive strength"], ["lift", "Lift (VBT)", "Bar speed, 1RM profile"]]],
+  ["Skill & other", [["throw", "Throw / strike", "Kinematic sequence"], ["kick", "Kick", "Kinematic sequence"], ["any", "Any sport", "Joint angle explorer"]]]
+];
+function renderTiles() { const m = $("mode").value;
+  $("tiles").innerHTML = TILESET.map(([cat, list]) => `<div class="cat">${cat}</div><div class="tiles">${list.map(([k, t, s]) => `<button type="button" class="tile${k === m ? " on" : ""}" data-mode="${k}" aria-pressed="${k === m}"><svg viewBox="0 0 44 36" aria-hidden="true">${ICON[k]}</svg><b>${t}</b><span>${s}</span></button>`).join("")}</div>`).join(""); }
+$("tiles").addEventListener("click", e => { const t = e.target.closest(".tile"); if (!t) return; $("mode").value = t.dataset.mode; $("mode").dispatchEvent(new Event("change")); });
 
 /* ---------- video load ---------- */
 const prev = $("prev"); let file = null, url = null, trim = [0, 0];
@@ -249,12 +276,27 @@ $("evReset").onclick = () => { if (!OUT) return; run(); toast("Back to automatic
 function refTxt(r) { if (!r) return ""; return `${r.lo}–${r.hi}${r.unit && r.unit !== "ratio" ? " " + r.unit : ""}`; }
 function renderReport() {
   const o = OUT.opt, a = OUT.ath, cnt = { ok: 0, warn: 0, bad: 0 }; OUT.metrics.forEach(m => cnt[m.status] != null && cnt[m.status]++);
-  $("repHead").innerHTML = `<h2>${esc(a.name)} · ${MODE_NAME[o.mode]}</h2><div class="note">${new Date(OUT.date).toLocaleString("en-AU")} · ${OUT.n} frames at ${fmt(OUT.fps, 0)} fps · smoothing ${fmt(OUT.cutoff, 1)} Hz · ${o.view} view, ${o.camera === "pan" ? "panning" : "fixed"} camera · height ${o.height} cm, mass ${o.mass} kg</div>
+  const graded = OUT.metrics.filter(m => m.status === "ok" || m.status === "warn" || m.status === "bad"), score = graded.length ? Math.round(graded.reduce((s, m) => s + (m.status === "ok" ? 1 : m.status === "warn" ? .5 : 0), 0) / graded.length * 100) : null;
+  const KP = { sprint_block: ["bvel", "btime", "bpow", "rearKneeSet"], sprint_accel: ["v", "tc", "tdd", "trunkTO"], sprint_maxv: ["v", "tc", "sf", "tdd"], distance: ["cadence", "tc", "osc", "vratio"],
+    jump: ["h", "rsimod", "depth", "ppo"], dropjump: ["rsi", "tc", "h", "kneeMax"], lift: ["mcvBest", "vloss", "pct1rm", "reps"], throw: ["pk4", "xfactor", "pk1", "order"], kick: ["pk4", "xfactor", "pk1", "order"],
+    cod: o.view === "side" ? ["vin", "adec", "vout", "codT"] : ["kvrPlant", "latLean", "ffctc", "ffcknee"], any: [] }[o.mode] || [];
+  let kp = KP.map(k => OUT.metrics.find(m => m.key === k)).filter(Boolean); if (kp.length < 2) kp = OUT.metrics.filter(m => isFinite(m.value) && !m.minor).slice(0, 4);
+  const lever = OUT.cues.find(c => c.s === "bad") || OUT.cues.find(c => c.s === "warn");
+  const C = 2 * Math.PI * 52, dash = score == null ? 0 : C * score / 100, col = score == null ? "#3fdcff" : score >= 75 ? "#4be39a" : score >= 50 ? "#ffc46b" : "#ff6f5c";
+  const hero = `<div class="hero"><div class="ring" role="img" aria-label="Technique index ${score ?? "not graded"}"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="52" stroke="rgba(120,160,210,.15)" stroke-width="10" fill="none"/><circle cx="60" cy="60" r="52" stroke="${col}" stroke-width="10" fill="none" stroke-linecap="round" stroke-dasharray="${dash} ${C}" style="filter:drop-shadow(0 0 6px ${col})"/></svg><div class="v"><b>${score ?? "—"}</b><span>${score == null ? "No bands" : "Technique index"}</span></div></div>
+    <div><div class="note" style="letter-spacing:.14em;text-transform:uppercase">${esc(MODE_NAME[o.mode])}</div><div style="font-size:24px;font-weight:800;line-height:1.2">${esc(a.name)}</div>
+    <div class="note">${new Date(OUT.date).toLocaleString("en-AU")} · ${OUT.n} frames @ ${fmt(OUT.fps, 0)} fps</div></div></div>
+    <div class="kpis">${kp.map(m => `<div class="kpi ${m.status || ""}"><small>${esc(m.label.split(" (")[0])}</small><b>${m.text ? esc(m.text) : fmt(m.value, m.dp ?? 2)}<i>${m.text ? "" : esc(m.unit || "")}</i></b></div>`).join("")}</div>
+    ${lever ? `<div class="lever"><b>Biggest lever:</b> ${esc(lever.t)}</div>` : ""}`;
+  $("repHead").innerHTML = hero + `<h2 style="margin-top:16px">Details</h2><div class="note">${new Date(OUT.date).toLocaleString("en-AU")} · ${OUT.n} frames at ${fmt(OUT.fps, 0)} fps · smoothing ${fmt(OUT.cutoff, 1)} Hz · ${o.view} view, ${o.camera === "pan" ? "panning" : "fixed"} camera · height ${o.height} cm, mass ${o.mass} kg</div>
     <div class="chips"><span class="tag ok">${cnt.ok} on target</span><span class="tag warn">${cnt.warn} watch</span><span class="tag bad">${cnt.bad} work-on</span><span class="tag">${OUT.near === "L" ? "Left" : "Right"} side nearest camera</span></div>`;
   $("repWarn").innerHTML = OUT.warnings.map(w => `<div class="warnbox">⚠ ${esc(w)}</div>`).join("");
-  $("mTbl").tBodies[0].innerHTML = OUT.metrics.filter(m => !m.minor || o.mode === "any").map(m => `<tr><td>${esc(m.label)}${m.extra ? `<br><span class="note">${esc(m.extra)}</span>` : ""}${m.ref && m.ref.note ? `<br><span class="note">${esc(m.ref.note)}</span>` : ""}</td>
-    <td class="n"><b>${m.text ? esc(m.text) : fmt(m.value, m.dp ?? 2)}</b> ${m.text ? "" : esc(m.unit || "")}</td><td class="n">${fmt(m.L, m.dp ?? 2)}</td><td class="n">${fmt(m.R, m.dp ?? 2)}</td>
-    <td class="n">${isFinite(m.sym) ? fmt(m.sym, 0) + "%" : ""}</td><td class="n note">${refTxt(m.ref)}</td><td>${m.status && m.status !== "info" ? `<span class="tag ${m.status}">${{ ok: "OK", warn: "Watch", bad: "Work on" }[m.status]}</span>` : ""}</td></tr>`).join("");
+  const small = matchMedia("(max-width:520px)").matches;
+  $("mTbl").tBodies[0].innerHTML = OUT.metrics.filter(m => (!m.minor || o.mode === "any") && (isFinite(m.value) || m.text)).map(m => {
+    const lbl = `${esc(m.label)}${m.extra ? `<br><span class="note">${esc(m.extra)}</span>` : ""}${m.ref && m.ref.note ? `<br><span class="note">${esc(m.ref.note)}</span>` : ""}`;
+    const val = `<b>${m.text ? esc(m.text) : fmt(m.value, m.dp ?? 2)}</b> ${m.text ? "" : esc(m.unit || "")}`, tag = m.status && m.status !== "info" ? `<span class="tag ${m.status}">${{ ok: "OK", warn: "Watch", bad: "Work on" }[m.status]}</span>` : "";
+    if (small) return `<tr><td class="ml">${lbl}</td><td class="mv n">${val}</td><td class="mx"><span>${isFinite(m.L) ? "L " + fmt(m.L, m.dp ?? 2) : ""}</span><span>${isFinite(m.R) ? "R " + fmt(m.R, m.dp ?? 2) : ""}</span><span>${isFinite(m.sym) ? "diff " + fmt(m.sym, 0) + "%" : ""}</span><span>${m.ref ? "ref " + refTxt(m.ref) : ""}</span></td><td class="ms">${tag}</td></tr>`;
+    return `<tr><td>${lbl}</td><td class="n">${val}</td><td class="n">${fmt(m.L, m.dp ?? 2)}</td><td class="n">${fmt(m.R, m.dp ?? 2)}</td><td class="n">${isFinite(m.sym) ? fmt(m.sym, 0) + "%" : ""}</td><td class="n note">${refTxt(m.ref)}</td><td>${tag}</td></tr>`; }).join("");
   $("cues").innerHTML = (OUT.cues.length ? OUT.cues : [{ s: "info", t: "No automatic cues for this movement — use the curves and joint table." }]).map(c => `<div class="cue ${c.s}">${esc(c.t)}${c.d && c.d.length ? `<ul>${c.d.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}</div>`).join("")
     + (OUT.joints ? `<h2 style="margin-top:14px">Joint ranges</h2><div class="scroll"><table><tr><th>Joint</th><th class="n">L min–max</th><th class="n">R min–max</th><th class="n">Peak speed L/R (°/s)</th></tr>${["hip", "knee", "ankle", "shoulder", "elbow"].map(j => { const l = OUT.joints.find(r => r.joint === j && r.side === "L"), r = OUT.joints.find(r => r.joint === j && r.side === "R"); return `<tr><td>${j}</td><td class="n">${fmt(l.min, 0)}–${fmt(l.max, 0)}°</td><td class="n">${fmt(r.min, 0)}–${fmt(r.max, 0)}°</td><td class="n">${fmt(l.wmax, 0)} / ${fmt(r.wmax, 0)}</td></tr>`; }).join("")}</table></div>` : "");
   // step / rep table
