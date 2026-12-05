@@ -38,7 +38,7 @@ The /exec URL works like a password: anyone who has it can read and add athlete 
 
 ## 4. First use
 - **Athletes → Edit**: tick **Body-measurement consent signed**. Saving is blocked until you do.
-- Set Σ7 bands per phase once each athlete has a baseline. Juniors (Levy) get trends only.
+- Set Σ7 bands per phase once each athlete has a baseline. Juniors get trends only.
 - **Measure**: type readings, or tap **🎙 Speak** and say "triceps 8.2 8.4, subscapular 9.1 9.0, height 178, mass 69.2".
 - **Settings → Export backup** regularly. Clearing Chrome's site data deletes data held on the phone.
 
@@ -81,3 +81,10 @@ Video biomechanics on the phone. Open from the "Biomech Lab →" link in the Jar
 - New: Team sport change of direction / deceleration — approach speed, braking time, average/peak deceleration, exit speed, video COD time (2.5 m in and out), penultimate and plant step contact time / knee bend / trunk lean; front view: knee/ankle width ratio and sideways trunk lean on the plant.
 - New design: Solar Forge gold + cyan HUD theme, movement tiles with line-art athletes, report hero with technique index ring, headline KPI cards and "biggest lever", phone-friendly measurement cards, floating glass navigation.
 - Safety: contacts under 60 ms flagged as unrealistic.
+
+## Security (v2.0, 5 Dec 2026)
+- **No personal data in this public repo.** Athletes are added on the device or come from the private Google Sheet. All measurements and analyses stay on the device (browser storage) and in the owner's private Sheet; videos never leave the phone.
+- **Sync passcode.** The Apps Script refuses every read and write unless the request carries the passcode stored in Apps Script → Project Settings → Script properties → `JARVIS_KEY` (12+ characters). Enter the same passcode in Jarvis → Settings → Sync passcode. Keep the /exec URL private too.
+- **Sheet stays private.** Only the owner's Google account opens the Sheet; the script is bound to it, so no sheet ID is published.
+- **Phone.** Use a screen lock on the measuring phone; anyone holding an unlocked phone can open the app's local data.
+- One platform: Jarvis (body composition) and Biomech Lab are pages of the same app and share the Solar Forge design.

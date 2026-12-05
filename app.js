@@ -10,11 +10,8 @@ const toast = t => { const d = document.createElement("div"); d.className = "toa
 const KEY = "jarvis.v1";
 let S;
 try { S = JSON.parse(localStorage.getItem(KEY)) } catch { S = null }
-if (!S) S = { athletes: [
-  {id:"rajesh",name:"Rajesh",event:"200m",junior:false,consent:false,exp:0.14,bands:{}},
-  {id:"nithin",name:"Nithin",event:"200m",junior:false,consent:false,exp:0.14,bands:{}},
-  {id:"paul-vasan",name:"Paul Vasan",event:"800m",junior:false,consent:false,exp:0.14,bands:{}},
-  {id:"levy",name:"Levy",event:"U16",junior:true,consent:false,exp:0.14,bands:{}}], sessions: [], settings: {} };
+// No athlete names in the public code: athletes are added on the device (Athletes tab) or arrive from the private Sheet.
+if (!S) S = { athletes: [], sessions: [], settings: {} };
 const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(S)) } catch { toast("Storage full or blocked — export a backup") } };
 persist();
 if (navigator.storage?.persist) navigator.storage.persist().catch(()=>{});
@@ -206,22 +203,24 @@ $("speak").addEventListener("click",()=>{ if(!("speechSynthesis" in window)) ret
   speechSynthesis.cancel(); const u=new SpeechSynthesisUtterance(t); u.lang="en-AU"; speechSynthesis.speak(u); });
 
 /* ---------- Google Sheets sync (Apps Script web app) ---------- */
-$("syncUrl").value=S.settings.syncUrl||"";
+$("syncUrl").value=S.settings.syncUrl||""; $("syncKey").value=S.settings.syncKey||"";
 $("saveSync").addEventListener("click",()=>{ const u=$("syncUrl").value.trim(); if(u&&!/^https:\/\/script\.google(usercontent)?\.com\//.test(u)) return toast("URL must start with https://script.google.com/");
-  if(u&&!/\/exec(\?.*)?$/.test(u)){ $("syncStatus").textContent="✗ That isn't the Web app URL. In Apps Script: Deploy → Manage deployments → copy the URL that ends in /exec (not the editor link or a /dev URL)."; return; } S.settings.syncUrl=u; persist(); toast("Sync URL saved"); syncNow(true); });
+  if(u&&!/\/exec(\?.*)?$/.test(u)){ $("syncStatus").textContent="✗ That isn't the Web app URL. In Apps Script: Deploy → Manage deployments → copy the URL that ends in /exec (not the editor link or a /dev URL)."; return; } S.settings.syncUrl=u; S.settings.syncKey=$("syncKey").value.trim(); persist(); toast("Sync settings saved"); syncNow(true); });
 $("syncNow").addEventListener("click",()=>syncNow(true));
 let syncing=false, syncTimer=null;
 const queueSync=()=>{ clearTimeout(syncTimer); syncTimer=setTimeout(syncNow,800); };
 async function syncNow(manual){ const url=S.settings.syncUrl; const pend=S.sessions.filter(s=>!s.synced);
   if(!url){ $("syncStatus").textContent="No sync URL set — data is on this phone only."; return; }
+  if(!S.settings.syncKey){ $("syncStatus").textContent="Add the sync passcode (Settings) — the sheet now refuses requests without it."; return; }
   if(syncing) return; if(!navigator.onLine){ $("syncStatus").textContent=`Offline — ${pend.length} session(s) waiting.`; return; }
   syncing=true; $("syncStatus").textContent="Syncing…";
-  const body=JSON.stringify({athletes:S.athletes.map(({id,name,event,junior,consent,bands,exp,updatedAt})=>({id,name,event,junior,consent,bands,exp,updatedAt:updatedAt||"2000-01-01T00:00:00.000Z"})),sessions:pend.map(({synced,...s})=>s)});
+  const body=JSON.stringify({key:S.settings.syncKey,athletes:S.athletes.map(({id,name,event,junior,consent,bands,exp,updatedAt})=>({id,name,event,junior,consent,bands,exp,updatedAt:updatedAt||"2000-01-01T00:00:00.000Z"})),sessions:pend.map(({synced,...s})=>s)});
   const done=msg=>{ pend.forEach(s=>s.synced=true); S.settings.lastSync=new Date().toISOString(); persist(); $("syncStatus").textContent=msg; if(manual) toast("Synced to Google Sheets"); };
   try{
     // text/plain POST is a "simple" request, so the Apps Script reply can be read and checked.
     const r=await fetch(url,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body,redirect:"follow"});
     const txt=await r.text(); let j=null; try{ j=JSON.parse(txt); }catch{}
+    if(j&&j.error==="passcode"){ $("syncStatus").textContent="✗ Wrong or missing passcode. It must match JARVIS_KEY in the Apps Script project's Script properties."; syncing=false; return; }
     if(j&&j.ok){ done(`✓ Sent ${pend.length} session(s)`); await pull(url,manual,pend.length); }
     else if(/accounts\.google\.com|ServiceLogin|Sign in/i.test(txt)) $("syncStatus").textContent="✗ Google asked for a sign-in. In Apps Script: Deploy → Manage deployments → edit → Who has access: Anyone (not 'Anyone with Google account') → Deploy.";
     else if(/Script function not found: doPost/i.test(txt)) $("syncStatus").textContent="✗ The script has no doPost. Paste the full google-sheets-sync.gs code, Save, then Deploy → New deployment.";
@@ -235,7 +234,7 @@ async function syncNow(manual){ const url=S.settings.syncUrl; const pend=S.sessi
 /* Pull everything from the sheet and merge: newest copy of each athlete/session wins. */
 async function pull(url,manual,sent){
   try{
-    const r=await fetch(url+(url.includes("?")?"&":"?")+"t="+Date.now()); const txt=await r.text(); let j=null; try{ j=JSON.parse(txt); }catch{}
+    const r=await fetch(url+(url.includes("?")?"&":"?")+"key="+encodeURIComponent(S.settings.syncKey||"")+"&t="+Date.now()); const txt=await r.text(); let j=null; try{ j=JSON.parse(txt); }catch{}
     if(!j||!j.ok){ $("syncStatus").textContent=/doGet/i.test(txt)?"✓ Sent to sheet, but cloud download isn't set up: paste the new sync script and deploy a New version (see README).":"✓ Sent, but download failed: "+(j?.error||txt.replace(/<[^>]+>/g," ").trim().slice(0,160)); return; }
     let addA=0,addS=0;
     for(const ra of j.athletes){ const la=S.athletes.find(a=>a.id===ra.id);

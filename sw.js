@@ -1,5 +1,5 @@
 /* Jarvis service worker: app shell offline; pose model + MediaPipe cached after first use. */
-const SHELL = "jarvis-shell-v11", RUNTIME = "jarvis-runtime-v1";
+const SHELL = "jarvis-shell-v12", RUNTIME = "jarvis-runtime-v1";
 const FILES = ["./", "index.html", "app.js", "camera.js", "guide.js", "biomech.html", "biomech.js", "biomech-core.js", "manifest.json", "icons/icon-192.png", "icons/icon-512.png"];
 self.addEventListener("install", e => e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener("activate", e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== SHELL && k !== RUNTIME).map(k => caches.delete(k)))).then(() => self.clients.claim())));

@@ -63,11 +63,38 @@ h3{font-size:15px;margin:14px 0 4px;color:var(--cy)}
 .toast{position:fixed;left:50%;bottom:calc(80px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#132238;border:1px solid var(--cy);padding:10px 16px;border-radius:12px;z-index:9;font-size:14px}
 @media(min-width:760px){.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}.cols>.card{margin-bottom:0}}
 </style>
+<style id="solar-forge">
+/* Solar Forge theme — shared look with Biomech Lab (one platform) */
+:root{--bg:#050913;--panel:rgba(13,22,40,.72);--line:rgba(120,160,210,.16);--ink:#eaf3ff;--mute:#8ea3c0;--cy:#3fdcff;--cyd:rgba(63,220,255,.12);--gold:#ffb347;--gold2:#ffd98a;--co:#ff6f5c;--ok:#4be39a}
+body{padding-bottom:calc(88px + env(safe-area-inset-bottom));min-height:100vh;background:radial-gradient(900px 520px at 100% -10%,rgba(255,179,71,.16),transparent 60%),radial-gradient(800px 600px at -10% 110%,rgba(63,220,255,.12),transparent 60%),
+linear-gradient(rgba(120,160,210,.035) 1px,transparent 1px) 0 0/100% 32px,linear-gradient(90deg,rgba(120,160,210,.035) 1px,transparent 1px) 0 0/32px 100%,var(--bg);background-attachment:fixed}
+header{background:linear-gradient(180deg,rgba(5,9,19,.95),rgba(5,9,19,.78));backdrop-filter:blur(14px);padding:calc(10px + env(safe-area-inset-top)) 16px 10px}
+.orb{width:40px;height:40px;position:relative;background:radial-gradient(circle at 38% 35%,#fff6dc,var(--gold2) 22%,var(--gold) 45%,#7a3d00 78%);box-shadow:0 0 22px rgba(255,179,71,.65),0 0 60px rgba(255,179,71,.25)}
+.orb::after{content:"";position:absolute;inset:-6px;border-radius:50%;border:1.5px solid transparent;border-top-color:var(--cy);border-right-color:rgba(63,220,255,.3);animation:sfspin 3.2s linear infinite}
+@keyframes sfspin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.orb::after{animation:none}}
+header h1{font-size:18px;letter-spacing:.14em;text-transform:uppercase;font-weight:800;background:linear-gradient(90deg,var(--gold2),var(--gold) 45%,var(--cy));-webkit-background-clip:text;background-clip:text;color:transparent;white-space:nowrap}
+header .sub{font-size:11px;letter-spacing:.08em;text-transform:uppercase}
+nav{bottom:calc(10px + env(safe-area-inset-bottom));left:8px;right:8px;max-width:760px;margin:0 auto;background:rgba(10,18,34,.85);backdrop-filter:blur(16px);border:1px solid var(--line);border-radius:22px;padding-bottom:0;box-shadow:0 10px 40px rgba(0,0,0,.5)}
+nav button,nav a{font-size:10.5px;min-height:60px;justify-content:center;position:relative;border-radius:18px}
+nav button.on{color:var(--gold2)}nav button.on::before{content:"";position:absolute;top:0;left:26%;right:26%;height:3px;border-radius:0 0 4px 4px;background:var(--gold);box-shadow:0 0 14px var(--gold)}
+nav a{color:var(--gold2)}nav a b{text-shadow:0 0 12px rgba(255,179,71,.8)}
+.card{backdrop-filter:blur(10px);border-radius:18px;padding:16px;position:relative;box-shadow:0 1px 0 rgba(255,255,255,.04) inset,0 12px 40px rgba(0,0,0,.25)}
+.card::before,.card::after{content:"";position:absolute;width:14px;height:14px;border:2px solid rgba(255,179,71,.55);pointer-events:none}
+.card::before{top:-1px;left:-1px;border-right:0;border-bottom:0;border-radius:18px 0 0 0}.card::after{bottom:-1px;right:-1px;border-left:0;border-top:0;border-radius:0 0 18px 0}
+.card h2{font-size:12px;color:var(--gold2);letter-spacing:.16em;text-transform:uppercase;display:flex;align-items:center;gap:8px}
+.card h2::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--cy);box-shadow:0 0 10px var(--cy)}
+input,select,textarea{background:rgba(5,10,20,.7);border-radius:12px}input:focus,select:focus{border-color:var(--cy);box-shadow:0 0 0 3px rgba(63,220,255,.15);outline:none}
+button{border-radius:12px;background:rgba(20,32,56,.8)}
+button.pri,.seg button.on{background:linear-gradient(135deg,var(--gold2),var(--gold) 55%,#ff8a3d);border-color:transparent;color:#1c0f00;font-weight:800;box-shadow:0 6px 24px rgba(255,160,60,.3)}
+.big{background:linear-gradient(180deg,#fff,var(--gold2));-webkit-background-clip:text;background-clip:text;color:transparent}
+.toast{bottom:calc(96px + env(safe-area-inset-bottom));border-color:var(--gold)}
+@media(max-width:520px){header h1{font-size:15px}.orb{width:34px;height:34px}}
+</style>
 </head>
 <body>
 <header>
   <div class="orb" aria-hidden="true"></div>
-  <div><h1>Jarvis</h1><div class="sub">Body composition · SSPL · v1.5</div></div>
+  <div><h1>Jarvis</h1><div class="sub">Sam · body composition · v2.0</div></div>
   <select id="ath" aria-label="Athlete"></select>
 </header>
 
@@ -162,8 +189,10 @@ h3{font-size:15px;margin:14px 0 4px;color:var(--cy)}
   <div class="card">
     <h2>Google Sheets sync</h2>
     <p class="note">Paste the Web App URL from the Apps Script set-up (see README). Every saved session is copied to your Sheet; offline sessions sync later.</p>
-    <label class="f">Sync URL<input id="syncUrl" placeholder="https://script.google.com/macros/s/…/exec"></label>
-    <div class="row" style="margin-top:10px"><button id="saveSync">Save URL</button><button id="syncNow" class="pri">Sync now</button></div>
+    <label class="f">Sync URL<input id="syncUrl" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></label>
+    <label class="f" style="margin-top:8px">Sync passcode<input id="syncKey" type="password" autocomplete="off" placeholder="Same as JARVIS_KEY in Apps Script"></label>
+    <p class="note">The passcode stops anyone who finds the link from reading or changing your athletes' data. Use 12+ characters.</p>
+    <div class="row" style="margin-top:10px"><button id="saveSync">Save</button><button id="syncNow" class="pri">Sync now</button></div>
     <p class="note" id="syncStatus"></p>
   </div>
   <div class="card">

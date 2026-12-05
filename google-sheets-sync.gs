@@ -5,15 +5,21 @@
  *
  * Set-up: open the Jarvis Data sheet → Extensions → Apps Script → paste this file → Save →
  * Deploy → Manage deployments → ✏️ → Version: New version → Deploy (the /exec URL stays the same).
- * The /exec URL works like a password: anyone with it can read and add athlete data. Don't share it.
+ * SECURITY (v3): every request must carry the passcode stored in Project Settings → Script properties → JARVIS_KEY.
+ * Without it the script refuses to read or write. Keep the /exec URL private as well.
+ * This script is bound to the Jarvis Data sheet, so no sheet ID is stored in the public code.
  */
-const SHEET_ID = "1f0gvS7maQGUR71ZTPDyD9XSJxkp5c7dbjQtYoSrzVz8"; // Jarvis Data
+const SHEET_ID = ""; // leave empty: the script uses the sheet it is attached to
+function keyOk_(k) { const want = PropertiesService.getScriptProperties().getProperty("JARVIS_KEY");
+  if (!want || want.length < 8) return false;                       // refuse until a real passcode is set
+  if (typeof k !== "string" || k.length !== want.length) return false;
+  let d = 0; for (let i = 0; i < want.length; i++) d |= want.charCodeAt(i) ^ k.charCodeAt(i); return d === 0; }
 const SESSION_HEADERS = ["id","athlete","athleteId","date","phase","height_cm","mass_kg","bmi","sum7","sum8","lmi",
   "triceps","subscapular","biceps","iliac_crest","supraspinale","abdominal","front_thigh","medial_calf","saved_at","synced_at","raw_json"];
 const ATHLETE_HEADERS = ["id","name","event","junior","consent","bands_json","updated_at","exp"];
 const SITE_KEYS = ["tri","sub","bic","ili","sup","abd","thi","calf"];
 
-function book_() { return SpreadsheetApp.getActiveSpreadsheet() || SpreadsheetApp.openById(SHEET_ID); }
+function book_() { return SpreadsheetApp.getActiveSpreadsheet() || (SHEET_ID && SpreadsheetApp.openById(SHEET_ID)); }
 function json_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
 
 function doPost(e) {
@@ -21,6 +27,7 @@ function doPost(e) {
   lock.waitLock(20000);
   try {
     const data = JSON.parse(e.postData.contents);
+    if (!keyOk_(data.key)) return json_({ ok: false, error: "passcode" });
     const ss = book_(), now = new Date().toISOString();
     const ash = sheet_(ss, "Athletes", ATHLETE_HEADERS), ssh = sheet_(ss, "Sessions", SESSION_HEADERS);
     // Athletes: only replace a row when this device's copy is newer (protects edits made on another device).
@@ -44,6 +51,7 @@ function doPost(e) {
 /** Returns all athletes and sessions so another device can catch up. */
 function doGet(e) {
   try {
+    if (!keyOk_(e && e.parameter && e.parameter.key)) return json_({ ok: false, error: "passcode" });
     const ss = book_(), tz = ss.getSpreadsheetTimeZone();
     const rows = name => { const sh = ss.getSheetByName(name); if (!sh || sh.getLastRow() < 2) return [];
       const v = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getValues(), h = v.shift();
