@@ -158,7 +158,7 @@ function analyse(raw, opt) {
   com.vf = deriv(com.f, fs); com.vu = deriv(com.u, fs);
   const ctx = { o, REFS, n, fs, W, H, X, Y, V, mpp, dir, legLen, Hm, near, F, U, pt, A, com, warn, travel, raw };
   const out = { n, fps: fs, cutoff: fcU, mpp, dir, legLen, near, travel, angles: A, com, X, Y, warnings: warn, metrics: [], steps: [], events: [], cues: [], series: {} };
-  const mode = o.mode;
+  const mode = o.mode; CURMODE = mode;
   if (mode === "sprint_maxv" || mode === "sprint_accel" || mode === "distance") running(ctx, out);
   else if (mode === "sprint_block") blockStart(ctx, out);
   else if (mode === "cod") cod(ctx, out);
@@ -166,12 +166,36 @@ function analyse(raw, opt) {
   else if (mode === "lift") lift(ctx, out);
   else if (mode === "throw" || mode === "kick") sequence(ctx, out);
   general(ctx, out);
+  quality(ctx, out);
+  if (out.quality.reliable) out.plan = buildPlan(out, mode); else out.plan = [];
   if (o.view !== "side" && /sprint|distance|lift/.test(mode)) warn.push("Running and lifting metrics need a side-on camera (90° to the direction of travel).");
   if (o.camera === "pan" && /sprint|distance/.test(mode)) warn.push("Panning camera: speed and step length come from the known speed you entered; all angles and timings are still valid.");
   return out;
 }
 function mergeRef(base, over) { const r = JSON.parse(JSON.stringify(base)); if (over) for (const m in over) for (const k in over[m]) { r[m] = r[m] || {}; r[m][k] = Object.assign({}, r[m][k] || {}, over[m][k]); } return r; }
-function metric(out, key, label, value, unit, extra) { out.metrics.push(Object.assign({ key, label, value, unit }, extra || {})); }
+/* Physically possible ranges. A value outside them is a measurement error (wrong person, missing frames, wrong scale), not technique:
+   it is shown as "Check", never graded, never used for cues, score or training advice. */
+let CURMODE = "any";
+const PLAUS = {
+  tc: [.06, .45], tf: [0, .3], sf: [1.2, 6], sl: [.3, 3.2], v: [.5, 12.8], cadence: [90, 300], vratio: [1, 25], duty: [15, 80], tdd: [-.6, .9],
+  shinTD: [-45, 85], kneeTD: [-5, 120], kneeYield: [-5, 60], hipTO: [-80, 140], trunkTD: [-25, 95], trunkTO: [-25, 95], sepTD: [0, 160], sepTO: [0, 160],
+  trunkShin: [-90, 90], footBack: [-15, 15], thighW: [-2500, 2500], osc: [.005, .25], fAvg: [1, 8], fmaxBW: [1.5, 8], kvert: [5, 200], kleg: [2, 60],
+  bvel: [.8, 5.5], btime: [.18, .7], rtime: [.05, .5], bpow: [1, 40], rearKneeSet: [60, 175], frontKneeSet: [50, 160], frontHipSet: [20, 140], rearHipSet: [40, 180],
+  trunkSet: [-45, 45], shHands: [-40, 40], comSet: [.3, 1.2], pushAng: [15, 85], trunkExit: [5, 80], frontKneeExit: [100, 180],
+  vin: [.5, 10], tdec: [.1, 3], adec: [.5, 15], apk: [1, 40], vout: [.5, 10], codT: [.8, 6], pfctc: [.06, 1.2], ffctc: [.06, 1.2], pfcknee: [0, 140], ffcknee: [0, 140],
+  pfctrunk: [-60, 60], ffctrunk: [-60, 60], kvrPlant: [.2, 3], latLean: [0, 60], kvr: [.2, 3], kvrLand: [.2, 3],
+  h: [1, 110], hcom: [1, 120], depth: [-60, 80], ttt: [.2, 2], tprop: [.1, 1], rsimod: [.05, 1.2], rsi: [.2, 4.5], v0: [.3, 4.6], ppo: [300, 12000],
+  kneeBot: [0, 160], hipBot: [0, 170], trunkBot: [-30, 90], kneeLand: [0, 160], kneeMax: [0, 160],
+  mcvBest: [.05, 3.5], mcvFirst: [.05, 3.5], mcv: [.05, 3.5], pcv: [.05, 5], vloss: [0, 90], rom: [5, 200], pct1rm: [20, 110], sway: [0, 40], tecc: [.1, 6], trunk: [-30, 90], shin: [-30, 70],
+  xfactor: [0, 120]
+};
+const PLAUS_MODE = { jump: { tf: [.05, .95], depth: [2, 80] }, dropjump: { tc: [.1, .8], tf: [.05, .95] }, lift: { depth: [-60, 40] } };
+function plausible(key, value, unit) { if (!isNum(value)) return false; const r = (PLAUS_MODE[CURMODE] || {})[key] || PLAUS[key];
+  if (r) return value >= r[0] && value <= r[1]; if (/^pk\d/.test(key)) return value > 5 && value < 6000; if (unit === "°") return value > -185 && value < 185; return true; }
+function metric(out, key, label, value, unit, extra) { const m = Object.assign({ key, label, value, unit }, extra || {});
+  if (!m.text && (isNum(value) ? !plausible(key, value, unit) : true)) { m.status = "implaus"; m.implausible = true; }
+  out.metrics.push(m); }
+const okm = (out, k) => { const m = out.metrics.find(x => x.key === k); return !!m && !m.implausible; };
 
 /* ---------- running: contacts, steps, spring-mass ---------- */
 function footLow(c, s, i) { const S = SIDES[s]; const h = c.U(S.heel, i), t = c.U(S.toe, i);
@@ -296,7 +320,8 @@ function blockStart(c, out) {
   const M = (k, l, v, u, dp, extra) => metric(out, k, l, v, u, Object.assign({ dp, ref: ref[k], status: grade(v, ref[k]) }, extra || {}));
   M("bvel", "Block velocity (CoM speed leaving the blocks)", vb, "m/s", 2, { extra: "Main measure of start performance — compare with the athlete's own best" });
   M("btime", "Block time (first movement → front foot off)", bt, "s", 3);
-  if (rearOff >= 0) M("rtime", "Rear-foot push time", (rearOff - onset) / fs, "s", 3, { extra: `${((rearOff - onset) / (frontOff - onset) * 100).toFixed(0)}% of block time` });
+  if (frontOff - onset < Math.max(2, fs * .1)) c.warn.push("The block phase (first movement → front foot leaving the block) wasn't visible — the athlete was missing or blurred at the start. Use a fixed tripod, slow motion, and start recording in 'set'.");
+  if (rearOff >= 0 && frontOff > onset) M("rtime", "Rear-foot push time", (rearOff - onset) / fs, "s", 3, { extra: `${((rearOff - onset) / (frontOff - onset) * 100).toFixed(0)}% of block time` });
   M("bpow", "Block power (average horizontal, per kg)", .5 * vb * vb / bt, "W/kg", 1, { extra: "½·v² ÷ block time" });
   M("rearKneeSet", "Rear knee angle in 'set' (180 = straight)", inc(rear, "knee", set), "°", 0);
   M("frontKneeSet", "Front knee angle in 'set'", inc(front, "knee", set), "°", 0);
@@ -309,9 +334,9 @@ function blockStart(c, out) {
   M("trunkExit", "Trunk angle to horizontal at block exit", 90 - A.trunk[frontOff], "°", 0);
   M("frontKneeExit", "Front knee angle at block exit", inc(front, "knee", frontOff), "°", 0);
   const ri = inc(rear, "knee", set);
-  if (ri > (ref.rearKneeSet ? ref.rearKneeSet.hi : 135)) out.cues.push({ s: "info", t: `Rear knee is ${ri.toFixed(0)}° in 'set'. Elite sprinters use a wide range, but one study found a more bent rear knee (~90°) gave higher block velocity than 115–135°. Try moving the rear block closer and compare block velocity.`, d: ["Block spacing trials (medium spacing, ~45% of leg length)", "Rear-leg push drills (single-leg block starts)"] });
-  if (rearOff >= 0 && (rearOff - onset) / (frontOff - onset) < .35) out.cues.push({ s: "warn", t: "Rear leg leaves very early — little push from the rear block. Cue 'push both blocks, rear leg finishes the push'.", d: ["Banded rear-leg drives from blocks", "Med-ball start throws"] });
-  if (90 - A.trunk[frontOff] > 60) out.cues.push({ s: "warn", t: "Trunk pops up at block exit. Cue 'stay long through the front leg'.", d: ["Push-up starts", "Sled starts"] });
+  if (okm(out, "rearKneeSet") && ri > (ref.rearKneeSet ? ref.rearKneeSet.hi : 135)) out.cues.push({ s: "info", t: `Rear knee is ${ri.toFixed(0)}° in 'set'. Elite sprinters use a wide range, but one study found a more bent rear knee (~90°) gave higher block velocity than 115–135°. Try moving the rear block closer and compare block velocity.`, d: ["Block spacing trials (medium spacing, ~45% of leg length)", "Rear-leg push drills (single-leg block starts)"] });
+  if (okm(out, "rtime") && okm(out, "btime") && (rearOff - onset) / (frontOff - onset) < .35) out.cues.push({ s: "warn", t: "Rear leg leaves very early — little push from the rear block. Cue 'push both blocks, rear leg finishes the push'.", d: ["Banded rear-leg drives from blocks", "Med-ball start throws"] });
+  if (okm(out, "trunkExit") && 90 - A.trunk[frontOff] > 60) out.cues.push({ s: "warn", t: "Trunk pops up at block exit. Cue 'stay long through the front leg'.", d: ["Push-up starts", "Sled starts"] });
   // first steps after block exit, reusing the running engine
   const ground = groundLine(c, ["L", "R"]); out.ground = ground;
   const cs = contacts(c, ground, .055 * c.legLen).filter(x => x.td > frontOff && !x.edge).slice(0, 4);
@@ -365,9 +390,98 @@ function cod(c, out) {
     metric(out, "latLean", "Max sideways trunk lean on the plant", lat, "°", { dp: 0 });
     if (r < kref.lo) out.cues.push({ s: "warn", t: "Knee caves in on the plant — a known knee-load risk pattern when cutting. Screen and coach the plant position.", d: ["Deceleration drills: 3-step stop with knee over toes", "Lateral band walks / hip abductor strength", "Single-leg landing holds"] });
     if (lat > 20) out.cues.push({ s: "info", t: `Trunk leans ${lat.toFixed(0)}° sideways on the plant. Leaning toward the new direction helps the turn; leaning away over the plant leg raises knee load.`, d: [] }); }
-  if (pfc && fk > 0 && pk1 < fk * .8) out.cues.push({ s: "warn", t: "Most of the braking happens on the plant step. Faster turners sink lower on the penultimate step — cue 'brake early, get low on the step before'.", d: ["Penultimate-step deceleration drills", "Eccentric squats / drop-and-stick", "505 with emphasis on the preparatory step"] });
+  if (pfc && okm(out, "pfcknee") && okm(out, "ffcknee") && fk > 0 && pk1 < fk * .8) out.cues.push({ s: "warn", t: "Most of the braking happens on the plant step. Faster turners sink lower on the penultimate step — cue 'brake early, get low on the step before'.", d: ["Penultimate-step deceleration drills", "Eccentric squats / drop-and-stick", "505 with emphasis on the preparatory step"] });
   if (side && turn < 0) c.warn.push("No full reversal found — scored as a deceleration (stop) only.");
   if (!out.cues.length) out.cues.push({ s: "ok", t: "No red flags against the current bands — track these numbers over time and compare left vs right turns.", d: [] });
+}
+
+/* ---------- data quality: can this clip be trusted? ---------- */
+function quality(c, out) {
+  const { o, n, fs, raw } = c, mode = o.mode, reasons = [];
+  const det = raw.frames.filter(f => f && f.lm).length / Math.max(1, n);
+  const fast = /sprint|distance|jump|dropjump|cod|throw|kick/.test(mode);
+  let fpsF = 1; if (fast) fpsF = fs >= 200 ? 1 : fs >= 100 ? .85 : fs >= 50 ? .6 : .35;
+  const camF = /sprint_block|cod/.test(mode) && o.camera === "pan" ? .55 : 1;
+  const imp = out.metrics.filter(m => m.implausible && !m.minor && isNum(m.value)).length, impF = 1 - Math.min(.6, imp * .1);
+  const lostF = (o.lostFrac != null) ? Math.max(.3, 1 - o.lostFrac) : 1;
+  const score = Math.round(100 * Math.min(1, det) * fpsF * camF * impF * lostF);
+  if (det < .9) reasons.push(`Athlete detected in only ${Math.round(det * 100)}% of frames`);
+  if (o.lostFrac > .1) reasons.push(`Athlete hidden or unclear in ${Math.round(o.lostFrac * 100)}% of the clip`);
+  if (fast && fs < 100) reasons.push(`${Math.round(fs)} fps is too slow for this movement (use slow motion, 120–240 fps)`);
+  if (camF < 1) reasons.push("Panning camera — block starts and turns need a fixed tripod");
+  if (o.crowd > 0) reasons.push("Other people in the video");
+  if (imp) reasons.push(`${imp} value${imp > 1 ? "s" : ""} outside what is physically possible`);
+  const level = score >= 75 ? "good" : score >= 50 ? "fair" : "poor", reliable = level !== "poor" && imp <= 2 && det >= .6;
+  out.quality = { score, level, reliable, reasons, det, fps: fs, implausible: imp };
+  if (!reliable) {
+    out.cues = [{ s: "bad", t: "This clip can't be trusted, so no technique grading or training advice is given. The numbers below are shown only to help find what went wrong.", d: ["Fixed tripod, side-on (90° to the lane), at hip height", "Slow motion (120–240 fps), bright light", "Only the athlete in frame, whole body and feet visible", "Start recording before the movement and tap 👤 Pick the athlete"] }];
+    out.metrics.forEach(m => { if (m.status === "ok" || m.status === "warn" || m.status === "bad") m.status = "info"; });
+  }
+}
+
+/* ---------- training plan: weakness → sessions ---------- */
+/* Prescriptions are starting points for the coach. Fit them around the athlete's week: 48 h between high-intensity sprint
+   sessions, drills as warm-up/primers on sprint days, re-test in the recovery/test week (3 + 1 model). */
+const PLANLIB = {
+  tdd: { modes: /sprint_accel|sprint_block/, weakness: "Foot lands in front of the centre of mass in the first steps (braking)",
+    why: "Early acceleration needs force pointed backwards. Landing under or behind the hips gives a better ratio of forces.",
+    sessions: [["Wall drill: marches → single switches → triple switches", "3 × (3 × 5 s each leg), 60 s rest", "Push the wall away; foot strikes under the hip"],
+      ["Heavy sled sprint (speed-strength)", "4 × 15 m, 3 min rest, load set by your sled-time rule", "Long push, eyes down, no reaching"],
+      ["Falling starts", "4 × 10 m, walk-back recovery", "Fall until you must step — step lands behind the hips"]], freq: "2 × per week on acceleration days", retest: "Touchdown distance of steps 1–3" },
+  shinTD: { modes: /sprint_accel|sprint_block/, weakness: "Shin too upright at touchdown in the first steps",
+    why: "A forward-leaning shin at touchdown lets force go backwards instead of up.",
+    sessions: [["Wall drill marches", "3 × 20 contacts", "Knee drives forward, ankle stays under the knee"], ["Resisted marches (band or light sled)", "3 × 15 m", "Shin and trunk lean together"],
+      ["Hill sprints 5–8% slope", "6 × 15 m, full walk-back", "Push the hill away"]], freq: "2 × per week", retest: "Shin angle at touchdown, steps 1–3" },
+  trunkTO: { modes: /sprint_accel|sprint_block/, weakness: "Trunk rises too early (popping up)",
+    why: "A forward trunk at toe-off explains much of first-step power; rising early points force upwards.",
+    sessions: [["Push-up starts", "4 × 10 m, 90 s rest", "Stay long through the push leg for 3 steps"], ["Sled push (prowler)", "4 × 15 m, 2 min rest", "Hands high, body at 45°"],
+      ["Med-ball forward scoop throw into sprint", "4 × (throw + 10 m)", "Chase the ball out low"]], freq: "2 × per week", retest: "Trunk angle at toe-off, steps 1–3" },
+  sepTO: { modes: /sprint_accel|sprint_block/, weakness: "Small thigh split at toe-off",
+    why: "Driving the swing knee while the back leg finishes the push is linked to first-step power.",
+    sessions: [["A-march → A-skip with full split", "3 × 20 m each", "Big knee, big push at the same moment"], ["Single-leg bounds", "3 × 6 each leg, full rest", "Drive the free knee hard"],
+      ["Hip-flexor strength: banded knee drives / hanging knee raises", "3 × 8 each, 2 × per week in gym", "Fast up, slow down"]], freq: "2 × per week", retest: "Thigh separation at toe-off" },
+  kneeYield: { modes: /sprint_maxv/, weakness: "Leg too soft at touchdown (knee collapses)",
+    why: "Extra knee bend after touchdown lengthens contact. Faster sprinters keep the leg stiff.",
+    sessions: [["Pogo jumps (stiff ankles)", "3 × 15, 90 s rest", "Bounce off the ground, heels never touch"], ["Hurdle hops (low)", "4 × 5, 2 min rest", "Minimal ground time"],
+      ["Isometric quarter-squat / mid-thigh pull", "4 × 5 s maximal, 2 min rest", "Push as hard as possible"], ["Heavy calf raises + bent-knee (soleus) raises", "3 × 10 each, gym days", "Pause at the top"]], freq: "2 × per week, 48 h before max-velocity days", retest: "Knee yield and contact time at max velocity" },
+  tc: { modes: /sprint_maxv/, weakness: "Ground contact long for top speed",
+    why: "To run faster the same force has to go in faster (see Reverse-engineer).",
+    sessions: [["Drop jumps from a low box (20–30 cm)", "3 × 6, full rest", "Contact under 0.20 s — 'floor is hot'"], ["Flying sprints", "3 × 20 m fly (20–30 m build-up), full recovery", "Relaxed, tall, fast"],
+      ["Max-strength block (squat / trap-bar)", "4 × 3 at ~85–90% 1RM", "Force reserve for shorter contacts"]], freq: "1–2 × per week", retest: "Contact time at max velocity" },
+  rtime: { modes: /sprint_block/, weakness: "Little push from the rear block",
+    why: "The rear leg adds impulse early. Leaving it too soon lowers block velocity.",
+    sessions: [["Single-leg block push (rear foot only)", "5 × 5 m", "Feel the rear block push through"], ["Block starts with 'push both blocks' cue", "6 × 10 m, 2–3 min rest", "Rear leg finishes the push"],
+      ["Split-stance med-ball start throws", "4 × 3", "Explode off both feet"]], freq: "1–2 × per week on acceleration days", retest: "Rear push share and block velocity" },
+  btime: { modes: /sprint_block/, weakness: "Block time outside the usual range",
+    why: "Too short = not enough impulse; too long = slow out of the blocks.",
+    sessions: [["Block starts at medium spacing", "6 × 10 m, 3 min rest", "Compare block velocity between spacings"], ["Push-up starts", "4 × 10 m", "Long, strong first push"]], freq: "1–2 × per week", retest: "Block time and block velocity" },
+  rearKneeSet: { modes: /sprint_block/, weakness: "Rear knee angle in 'set' outside the chosen band",
+    why: "A more bent rear knee (~90°) gave higher block velocity in one study, but the elite range is wide.",
+    sessions: [["Block-spacing trials", "3 spacings × 2 starts × 10 m, full rest", "Keep the setting with the best block velocity"]], freq: "Once, then re-check monthly", retest: "Block velocity at each spacing" },
+  frontKneeSet: { modes: /sprint_block/, weakness: "Front knee angle in 'set' outside the chosen band",
+    why: "Front block distance changes the front knee and hip angle and how well the front leg can push.",
+    sessions: [["Front-block distance trials", "2 distances × 3 starts × 10 m", "Keep the one with the best block velocity"]], freq: "Once, then re-check monthly", retest: "Front knee angle and block velocity" },
+  cadence: { modes: /distance/, weakness: "Cadence outside the target range",
+    why: "For overstriders a 5–10% higher cadence usually reduces braking and impact.",
+    sessions: [["Metronome runs (+5% cadence)", "3 × 3 min within easy runs", "Short, quick steps"], ["Strides", "6 × 80 m, walk back", "Quick and relaxed"]], freq: "2–3 × per week", retest: "Cadence at race pace" },
+  osc: { modes: /distance/, weakness: "Too much bounce", why: "Energy going up instead of forward costs economy.",
+    sessions: [["Strides with a 'level head' cue", "6 × 80 m", "Run under a low ceiling"], ["Pogo jumps", "3 × 15", "Stiff ankles"]], freq: "2 × per week", retest: "Vertical oscillation and vertical ratio" },
+  kvr: { modes: /jump/, weakness: "Knees cave in at the bottom of the jump", why: "A knee-valgus pattern increases knee load (screening indicator only).",
+    sessions: [["Banded squats (band above knees)", "3 × 10", "Knees track over toes"], ["Single-leg landing holds", "3 × 5 each, 3 s hold", "Knee over second toe"], ["Lateral band walks", "3 × 12 each way", "Hips level"]], freq: "2–3 × per week", retest: "Knee/ankle width ratio" },
+  kvrLand: { modes: /jump/, weakness: "Knees cave in on landing", why: "A knee-valgus pattern on landing increases knee load (screening indicator only).",
+    sessions: [["Drop-and-stick landings", "3 × 5, 3 s hold", "Soft, knees out"], ["Single-leg landing holds", "3 × 5 each", "Knee over second toe"], ["Hip abductor / external rotator strength", "3 × 12", "Slow and controlled"]], freq: "2–3 × per week", retest: "Lowest knee/ankle width ratio on landing" },
+  kvrPlant: { modes: /cod/, weakness: "Knee caves in on the plant step", why: "A known knee-load risk pattern when cutting.",
+    sessions: [["3-step deceleration to stick", "4 × 3 each side", "Knee over toes, chest over knee"], ["Lateral band walks", "3 × 12 each way", "Hips level"], ["Single-leg landing holds", "3 × 5 each", "Knee over second toe"]], freq: "2 × per week", retest: "Knee/ankle width ratio on the plant" },
+  vloss: { modes: /lift/, weakness: "Velocity dropped past the cut-off in the set", why: "For speed and power work, ending the set at ~20% velocity loss keeps quality high and recovery short.",
+    sessions: [["Cap sets by velocity", "End each set at 20% velocity loss; add sets instead of reps", "Every rep 'as fast as possible'"]], freq: "Every speed/power session", retest: "Velocity loss per set" }
+};
+function buildPlan(out, mode) {
+  const items = [];
+  for (const m of out.metrics) { if (m.implausible || !(m.status === "warn" || m.status === "bad")) continue; const L = PLANLIB[m.key];
+    if (!L || (L.modes && !L.modes.test(mode)) || items.some(x => x.key === m.key)) continue;
+    items.push({ key: m.key, priority: m.status === "bad" ? 1 : 2, weakness: L.weakness, now: m.value, unit: m.unit, dp: m.dp, ref: m.ref, why: L.why,
+      sessions: L.sessions.map(([name, dose, cue]) => ({ name, dose, cue })), freq: L.freq, retest: L.retest }); }
+  return items.sort((a, b) => a.priority - b.priority).slice(0, 4);
 }
 
 /* ---------- jumps ---------- */
@@ -566,8 +680,8 @@ function cuesRunning(c, out) {
     if (tdd.status === "warn" || tdd.status === "bad") push(tdd.status, `Foot lands ${(tdd.value * 100).toFixed(0)} cm ahead of the centre of mass — braking every step. Cue: 'step down under the hips', 'cycle, don't reach'.`, ["Wicket runs (spacing to current step length)", "A-skip → A-run", "Straight-leg bounds with active pawback", "Fast-leg drills"]);
     if (ky.status === "warn" || ky.status === "bad") push(ky.status, `Knee bends ${ky.value.toFixed(0)}° after touchdown — the leg is soft on contact, so contact gets longer. Build stiffness.`, ["Pogo jumps (stiff ankles)", "Hurdle hops", "Isometric mid-thigh / quarter-squat holds", "Heavy calf raises + soleus work"]);
     if (tc.status === "warn" || tc.status === "bad") push(tc.status, `Contact ${(tc.value * 1000).toFixed(0)} ms is long for top speed. Shorter contact needs more force in less time (see Reverse-engineer).`, ["Drop jumps from a low box (RSI focus)", "Max-velocity flys with full recovery", "Max-strength block for force reserve"]);
-    if (shin.status === "bad" && shin.value > shin.ref.hi) push("warn", "Shin leans well forward at touchdown at top speed — foot may be striking late/behind. Check that the athlete isn't still accelerating in this clip.", []);
-    const ft = m("thighW"); if (isNum(ft.value) && ft.value > 0) push("warn", "Thigh is still swinging forward at touchdown (no retraction). Cue: 'pull the foot back down' just before contact.", ["Ankle-pop scissors", "Wicket runs", "Straight-leg bounds"]);
+    if (shin.status === "bad" && shin.ref && shin.value > shin.ref.hi) push("warn", "Shin leans well forward at touchdown at top speed — foot may be striking late/behind. Check that the athlete isn't still accelerating in this clip.", []);
+    const ft = m("thighW"); if (isNum(ft.value) && !ft.implausible && ft.value > 0) push("warn", "Thigh is still swinging forward at touchdown (no retraction). Cue: 'pull the foot back down' just before contact.", ["Ankle-pop scissors", "Wicket runs", "Straight-leg bounds"]);
   }
   if (mode === "sprint_accel" || mode === "sprint_block") {
     if (tdd.status === "warn" || tdd.status === "bad") push(tdd.status, `Foot lands ${(tdd.value * 100).toFixed(0)} cm in front of the centre of mass in early acceleration. Cue: 'push the ground back', 'land under/behind the hips'.`, ["Wall drill (marching → switches)", "Heavy sled pushes/pulls (>50% BM for speed-strength)", "Falling starts", "Hill sprints 10–20 m"]);
@@ -582,7 +696,7 @@ function cuesRunning(c, out) {
     if (osc.status === "warn" || osc.status === "bad") push(osc.status, `Bouncing ${(osc.value * 100).toFixed(1)} cm per step — energy going up instead of forward. Cue: 'run tall, quiet feet, push back'.`, ["Strides focusing on 'level head'", "Plyometric stiffness work (pogos)"]);
     if (ktd.status === "warn" && ktd.value < ktd.ref.lo) push("warn", "Very straight knee at touchdown — harsh landing.", ["Cadence +5%", "Barefoot drills on grass (gradual)"]);
   }
-  const t = m("tc"); if (isNum(t.sym) && t.sym > 8) push("warn", `Left/right contact time differs by ${t.sym.toFixed(0)}% — screen both legs (strength, ROM, injury history) before progressing load.`, ["Single-leg hops for distance/RSI L vs R", "Single-leg calf raise endurance"]);
+  const t = m("tc"); if (isNum(t.sym) && !t.implausible && t.sym > 8 && t.sym < 60) push("warn", `Left/right contact time differs by ${t.sym.toFixed(0)}% — screen both legs (strength, ROM, injury history) before progressing load.`, ["Single-leg hops for distance/RSI L vs R", "Single-leg calf raise endurance"]);
   if (!cues.length) push("ok", "No technical red flags against the current reference bands. Track these numbers over time to see trends.");
 }
 

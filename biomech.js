@@ -176,10 +176,10 @@ $("goBtn").onclick = async () => {
     // drop leading/trailing frames with no person
     let a = 0, b = frames.length - 1; while (a < b && !frames[a].lm) a++; while (b > a && !frames[b].lm) b--;
     RAW = { W: v.videoWidth, H: v.videoHeight, frames: frames.slice(a, b + 1) }; MAP = times.slice(a, b + 1);
-    OPT = currentOpt(rec / stride);
+    OPT = currentOpt(rec / stride); OPT.crowd = crowd; OPT.lostFrac = nF ? lost / nF : 0;
     if (stride > 1) toast(`Clip was long — analysed every ${stride}th frame (${(rec / stride).toFixed(0)} fps). Trim the clip for full detail.`);
     run();
-    if (crowd) OUT.warnings.unshift(`${crowd} frames had more than one person — Jarvis followed ${PICK ? "the athlete you picked" : "the tallest person (tap 👤 Pick the athlete to choose)"}${lost ? `; the athlete was hidden or unclear in ${lost} frames (short gaps filled, long gaps left out)` : ""}.`);
+    if (crowd) OUT.warnings.unshift(`${crowd} frames had more than one person — Jarvis followed ${PICK ? "the athlete you picked" : "the tallest person (tap 👤 Pick the athlete to choose)"}${lost ? `; the athlete was hidden or unclear in ${lost} of ${nF} analysed frames (short gaps filled, long gaps left out)` : ""}.`);
     renderReport();
     $("progTxt").textContent = `Done: ${RAW.frames.length} frames in ${((performance.now() - t0) / 1000).toFixed(0)} s.`;
     show("report");
@@ -198,7 +198,7 @@ function run(events) {
   OUT = BIO.analyse(RAW, o); OUT.opt = o; OUT.date = new Date().toISOString(); OUT.ath = curAth();
   manual = OUT.events.map(e => ({ ...e })); cur = 0;
   $("scrub").max = OUT.n - 1; $("scrub").value = 0; vid.style.aspectRatio = `${RAW.W} / ${RAW.H}`;
-  renderReport(); renderEvents(); fillReverse(); goFrame(0);
+  renderReport(); renderEvents(); fillReverse(); goFrame(0); keyframes();
 }
 
 /* ---------- viewer ---------- */
@@ -281,11 +281,15 @@ function renderReport() {
     jump: ["h", "rsimod", "depth", "ppo"], dropjump: ["rsi", "tc", "h", "kneeMax"], lift: ["mcvBest", "vloss", "pct1rm", "reps"], throw: ["pk4", "xfactor", "pk1", "order"], kick: ["pk4", "xfactor", "pk1", "order"],
     cod: o.view === "side" ? ["vin", "adec", "vout", "codT"] : ["kvrPlant", "latLean", "ffctc", "ffcknee"], any: [] }[o.mode] || [];
   let kp = KP.map(k => OUT.metrics.find(m => m.key === k)).filter(Boolean); if (kp.length < 2) kp = OUT.metrics.filter(m => isFinite(m.value) && !m.minor).slice(0, 4);
-  const lever = OUT.cues.find(c => c.s === "bad") || OUT.cues.find(c => c.s === "warn");
+  const Q = OUT.quality || { score: null, level: "good", reliable: true, reasons: [] }, unrel = !Q.reliable;
+  const lever = unrel ? null : (OUT.cues.find(c => c.s === "bad") || OUT.cues.find(c => c.s === "warn"));
+  const qcol = { good: "ok", fair: "warn", poor: "bad" }[Q.level];
   const C = 2 * Math.PI * 52, dash = score == null ? 0 : C * score / 100, col = score == null ? "#3fdcff" : score >= 75 ? "#4be39a" : score >= 50 ? "#ffc46b" : "#ff6f5c";
-  const hero = `<div class="hero"><div class="ring" role="img" aria-label="Technique index ${score ?? "not graded"}"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="52" stroke="rgba(120,160,210,.15)" stroke-width="10" fill="none"/><circle cx="60" cy="60" r="52" stroke="${col}" stroke-width="10" fill="none" stroke-linecap="round" stroke-dasharray="${dash} ${C}" style="filter:drop-shadow(0 0 6px ${col})"/></svg><div class="v"><b>${score ?? "—"}</b><span>${score == null ? "No bands" : "Technique index"}</span></div></div>
+  const hero = `<div class="hero"><div class="ring" role="img" aria-label="Technique index ${score ?? "not graded"}"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="52" stroke="rgba(120,160,210,.15)" stroke-width="10" fill="none"/><circle cx="60" cy="60" r="52" stroke="${col}" stroke-width="10" fill="none" stroke-linecap="round" stroke-dasharray="${dash} ${C}" style="filter:drop-shadow(0 0 6px ${col})"/></svg><div class="v"><b>${unrel ? "—" : score ?? "—"}</b><span>${unrel ? "Not reliable" : score == null ? "No bands" : "Technique index"}</span></div></div>
     <div><div class="note" style="letter-spacing:.14em;text-transform:uppercase">${esc(MODE_NAME[o.mode])}</div><div style="font-size:24px;font-weight:800;line-height:1.2">${esc(a.name)}</div>
-    <div class="note">${new Date(OUT.date).toLocaleString("en-AU")} · ${OUT.n} frames @ ${fmt(OUT.fps, 0)} fps</div></div></div>
+    <div class="note">${new Date(OUT.date).toLocaleString("en-AU")} · ${OUT.n} frames @ ${fmt(OUT.fps, 0)} fps</div>
+    <div class="chips"><span class="tag ${qcol}">Data quality ${Q.score ?? "–"}/100 · ${Q.level}</span></div></div></div>
+    ${unrel ? `<div class="unrel"><b>Not reliable — don't use these numbers for training decisions.</b><ul>${Q.reasons.map(r => `<li>${esc(r)}</li>`).join("")}</ul><span>Re-film: fixed tripod, side-on at hip height, slow motion 120–240 fps, only the athlete in frame, then tap 👤 Pick the athlete.</span></div>` : ""}
     <div class="kpis">${kp.map(m => `<div class="kpi ${m.status || ""}"><small>${esc(m.label.split(" (")[0])}</small><b>${m.text ? esc(m.text) : fmt(m.value, m.dp ?? 2)}<i>${m.text ? "" : esc(m.unit || "")}</i></b></div>`).join("")}</div>
     ${lever ? `<div class="lever"><b>Biggest lever:</b> ${esc(lever.t)}</div>` : ""}`;
   $("repHead").innerHTML = hero + `<h2 style="margin-top:16px">Details</h2><div class="note">${new Date(OUT.date).toLocaleString("en-AU")} · ${OUT.n} frames at ${fmt(OUT.fps, 0)} fps · smoothing ${fmt(OUT.cutoff, 1)} Hz · ${o.view} view, ${o.camera === "pan" ? "panning" : "fixed"} camera · height ${o.height} cm, mass ${o.mass} kg</div>
@@ -294,11 +298,12 @@ function renderReport() {
   const small = matchMedia("(max-width:520px)").matches;
   $("mTbl").tBodies[0].innerHTML = OUT.metrics.filter(m => (!m.minor || o.mode === "any") && (isFinite(m.value) || m.text)).map(m => {
     const lbl = `${esc(m.label)}${m.extra ? `<br><span class="note">${esc(m.extra)}</span>` : ""}${m.ref && m.ref.note ? `<br><span class="note">${esc(m.ref.note)}</span>` : ""}`;
-    const val = `<b>${m.text ? esc(m.text) : fmt(m.value, m.dp ?? 2)}</b> ${m.text ? "" : esc(m.unit || "")}`, tag = m.status && m.status !== "info" ? `<span class="tag ${m.status}">${{ ok: "OK", warn: "Watch", bad: "Work on" }[m.status]}</span>` : "";
+    const val = `<b>${m.text ? esc(m.text) : fmt(m.value, m.dp ?? 2)}</b> ${m.text ? "" : esc(m.unit || "")}`, tag = m.status && m.status !== "info" ? `<span class="tag ${m.status}">${{ ok: "OK", warn: "Watch", bad: "Work on", implaus: "Check" }[m.status]}</span>` : "";
     if (small) return `<tr><td class="ml">${lbl}</td><td class="mv n">${val}</td><td class="mx"><span>${isFinite(m.L) ? "L " + fmt(m.L, m.dp ?? 2) : ""}</span><span>${isFinite(m.R) ? "R " + fmt(m.R, m.dp ?? 2) : ""}</span><span>${isFinite(m.sym) ? "diff " + fmt(m.sym, 0) + "%" : ""}</span><span>${m.ref ? "ref " + refTxt(m.ref) : ""}</span></td><td class="ms">${tag}</td></tr>`;
     return `<tr><td>${lbl}</td><td class="n">${val}</td><td class="n">${fmt(m.L, m.dp ?? 2)}</td><td class="n">${fmt(m.R, m.dp ?? 2)}</td><td class="n">${isFinite(m.sym) ? fmt(m.sym, 0) + "%" : ""}</td><td class="n note">${refTxt(m.ref)}</td><td>${tag}</td></tr>`; }).join("");
   $("cues").innerHTML = (OUT.cues.length ? OUT.cues : [{ s: "info", t: "No automatic cues for this movement — use the curves and joint table." }]).map(c => `<div class="cue ${c.s}">${esc(c.t)}${c.d && c.d.length ? `<ul>${c.d.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}</div>`).join("")
     + (OUT.joints ? `<h2 style="margin-top:14px">Joint ranges</h2><div class="scroll"><table><tr><th>Joint</th><th class="n">L min–max</th><th class="n">R min–max</th><th class="n">Peak speed L/R (°/s)</th></tr>${["hip", "knee", "ankle", "shoulder", "elbow"].map(j => { const l = OUT.joints.find(r => r.joint === j && r.side === "L"), r = OUT.joints.find(r => r.joint === j && r.side === "R"); return `<tr><td>${j}</td><td class="n">${fmt(l.min, 0)}–${fmt(l.max, 0)}°</td><td class="n">${fmt(r.min, 0)}–${fmt(r.max, 0)}°</td><td class="n">${fmt(l.wmax, 0)} / ${fmt(r.wmax, 0)}</td></tr>`; }).join("")}</table></div>` : "");
+  renderPlan(); kfShow();
   // step / rep table
   const sc = $("stepCard"), t = $("stepTbl");
   if (OUT.steps && OUT.steps.length) { sc.hidden = false; const cols = [["side", "Side", 0], ["tc", "Contact s", 3], ["tf", "Flight s", 3], ["sl", "Step m", 2], ["sf", "Freq Hz", 2], ["v", "Speed m/s", 2], ["tdd", "TD dist m", 2], ["shinTD", "Shin TD °", 0], ["kneeYield", "Knee yield °", 0], ["trunkTO", "Trunk TO °", 0], ["sepTO", "Sep TO °", 0], ["fmaxBW", "Fpeak ×BW", 2]];
@@ -342,6 +347,179 @@ function drawChart() {
   $("chartNote").textContent = { knee: "Knee flexion (0 = straight). Watch the bend right after touchdown — less yield = stiffer, faster contact.", thigh: "Thigh vs vertical (+ = forward). The fall just before touchdown is the retraction ('pawback').", com: "Centre-of-mass height — the step-to-step bounce.", seq: "Each segment should peak a little later and faster than the one inside it (proximal → distal)." }[k] || "";
 }
 
+
+/* ---------- training plan ---------- */
+function renderPlan() { const card = $("planCard"), P = OUT.plan || [];
+  if (!OUT.quality || !OUT.quality.reliable) { card.hidden = false; $("plan").innerHTML = `<p class="note">No training plan from this clip — the data isn't reliable enough. Re-film and analyse again.</p>`; return; }
+  if (!P.length) { card.hidden = false; $("plan").innerHTML = `<p class="note">No weaknesses against the current bands for this movement. Keep the current programme and re-test in the recovery/test week.</p>`; return; }
+  card.hidden = false;
+  $("plan").innerHTML = P.map((p, k) => `<div class="pl">
+    <div class="plh"><span class="pn">${k + 1}</span><div><b>${esc(p.weakness)}</b><div class="note">Now ${fmt(p.now, p.dp ?? 2)}${esc(p.unit || "")}${p.ref ? ` · target ${refTxt(p.ref)}` : ""} · <span class="tag ${p.priority === 1 ? "bad" : "warn"}">${p.priority === 1 ? "Priority" : "Next"}</span></div></div></div>
+    <p class="note" style="margin:6px 0 8px">${esc(p.why)}</p>
+    <div class="scroll"><table class="pt"><tr><th>Session</th><th>Dose</th><th>Cue</th></tr>${p.sessions.map(s => `<tr><td><b>${esc(s.name)}</b></td><td>${esc(s.dose)}</td><td class="note">${esc(s.cue)}</td></tr>`).join("")}</table></div>
+    <div class="note" style="margin-top:6px">📅 ${esc(p.freq)} · 🎯 Re-test: ${esc(p.retest)}</div></div>`).join("") +
+    `<div class="guide"><b>Fitting it in:</b> keep at least 48 h between high-intensity sprint sessions; use drills as warm-up/primers on sprint days; sled loads follow your time-based rule (heavy = speed-strength, light = speed); re-film in the recovery/test week of the block (3 + 1) and compare.</div>`; }
+
+/* ---------- key positions: annotated stills ---------- */
+let KF = [], kfToken = 0;
+const KCOL = { bad: "#ff6f5c", warn: "#ffc46b", ok: "#4be39a", info: "#3fdcff", implaus: "#9aa6b8" };
+function kfSpecs() {
+  const o = OUT.opt, mode = o.mode, M = k => OUT.metrics.find(m => m.key === k), S = BIO.SIDES, specs = [];
+  const ang = (k, a, b, c, label) => { const m = M(k); return m && isFinite(m.value) ? { t: "ang", a, b, c, m, label } : null; };
+  const seg = (k, a, b, ref, label) => { const m = M(k); return m && isFinite(m.value) ? { t: "seg", a, b, ref, m, label } : null; };
+  const dist = (k, a, b, label) => { const m = M(k); return m && isFinite(m.value) ? { t: "dist", a, b, m, label } : null; };
+  const add = (i, title, items) => { if (i != null && i >= 0 && i < OUT.n) specs.push({ i, title, items: items.filter(Boolean) }); };
+  if (mode === "sprint_block" && OUT.block) { const b = OUT.block, F = S[b.front], R = S[b.rear];
+    add(b.set, "'Set' position", [ang("rearKneeSet", R.hip, R.kn, R.an, "Rear knee"), ang("frontKneeSet", F.hip, F.kn, F.an, "Front knee"), ang("frontHipSet", "shM", F.hip, F.kn, "Front hip"), seg("trunkSet", "hipM", "shM", "h", "Trunk")]);
+    add(b.frontOff, "Block exit", [seg("pushAng", F.toe, "com", "h", "Push-off"), seg("trunkExit", "hipM", "shM", "h", "Trunk"), ang("frontKneeExit", F.hip, F.kn, F.an, "Front knee")]);
+    const st = (OUT.steps || [])[0]; if (st) { const T = S[st.side]; add(st.td, "First touchdown", [seg("shinTD", T.kn, T.an, "v", "Shin"), dist("tdd", T.toe, "com", "Foot vs CoM")]); } }
+  else if (/sprint_accel|sprint_maxv|distance/.test(mode) && OUT.steps && OUT.steps.length) { const st = OUT.steps[0], T = S[st.side];
+    add(st.td, "Touchdown", [seg("shinTD", T.kn, T.an, "v", "Shin"), ang("kneeTD", T.hip, T.kn, T.an, "Knee"), seg("trunkTD", "hipM", "shM", "v", "Trunk"), dist("tdd", T.toe, "com", "Foot vs CoM"), ang("sepTD", "knL", "hipM", "knR", "Thigh split")]);
+    add(st.to, "Toe-off", [seg("trunkTO", "hipM", "shM", "v", "Trunk"), ang("sepTO", "knL", "hipM", "knR", "Thigh split")]);
+    if (mode === "sprint_maxv") add(Math.round((st.td + st.to) / 2), "Mid-stance", [ang("kneeYield", T.hip, T.kn, T.an, "Knee yield")]); }
+  else if (mode === "jump" && OUT.jump) { const N = S[OUT.near];
+    add(OUT.jump.bottom, "Bottom of countermovement", [ang("kneeBot", N.hip, N.kn, N.an, "Knee"), ang("hipBot", N.sh, N.hip, N.kn, "Hip"), seg("trunkBot", "hipM", "shM", "v", "Trunk"), o.view !== "side" ? ang("kvr", "knL", "hipM", "knR", "Knees") : null]);
+    add(OUT.jump.flight[0], "Take-off", []); add(Math.min(OUT.n - 1, OUT.jump.flight[1] + 1), "Landing", [ang("kneeLand", N.hip, N.kn, N.an, "Knee")]); }
+  else if (mode === "dropjump" && OUT.jump) { const N = S[OUT.near]; add(OUT.jump.contact[0], "Ground contact", [ang("kneeMax", N.hip, N.kn, N.an, "Knee")]); add(OUT.jump.flight[0], "Take-off", []); }
+  else if (mode === "lift" && OUT.reps && OUT.reps.length) { const r = OUT.reps[0], N = S[OUT.near];
+    add(r.bottom, "Bottom of rep 1", [seg("trunk", "hipM", "shM", "v", "Trunk"), seg("shin", N.kn, N.an, "v", "Shin")]); add(r.top, "Top of rep 1", []); }
+  else if (mode === "cod" && OUT.cod) { const { pfc, ffc } = OUT.cod;
+    if (pfc) { const T = S[pfc.side]; add(pfc.td, "Penultimate step", [seg("pfctrunk", "hipM", "shM", "v", "Trunk")]); }
+    const T = S[ffc.side]; add(ffc.td, "Plant step", [seg("ffctrunk", "hipM", "shM", "v", "Trunk"), o.view !== "side" ? ang("kvrPlant", "knL", "hipM", "knR", "Knees") : null]); }
+  else { const ev = (OUT.events || []).slice(-1)[0]; add(ev ? ev.td : Math.round(OUT.n / 2), "Key moment", []); }
+  return specs.slice(0, 4);
+}
+function ptOf(id, i) { const X = OUT.X, Y = OUT.Y, mid = (a, b) => [(X[a][i] + X[b][i]) / 2, (Y[a][i] + Y[b][i]) / 2];
+  if (id === "hipM") return mid(23, 24); if (id === "shM") return mid(11, 12); if (id === "com") return [OUT.com.x[i], OUT.com.y[i]];
+  if (id === "knL") return [X[25][i], Y[25][i]]; if (id === "knR") return [X[26][i], Y[26][i]]; return [X[id][i], Y[id][i]]; }
+/* Draws marked-up still: real image (video frame or photo) cropped around the athlete, skeleton, angle arcs, reference lines, labelled targets. */
+function renderStill(src, W, H, raw, items, title) {
+  const Wd = 720;
+    // crop around the athlete (all landmarks + CoM), 4:3, with room for labels
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const j of [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32]) { const q = raw(j), px = q[0], py = q[1]; if (isFinite(px) && isFinite(py)) { x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py); } }
+    if (!isFinite(x0)) { x0 = 0; y0 = 0; x1 = W; y1 = H; }
+    let bw = (x1 - x0) * 1.9 + 40, bh = (y1 - y0) * 1.5 + 40; if (bw / bh < 4 / 3) bw = bh * 4 / 3; else bh = bw * 3 / 4;
+    bw = Math.min(bw, W); bh = Math.min(bh, H); const cxm = (x0 + x1) / 2, cym = (y0 + y1) / 2;
+    const ox = Math.max(0, Math.min(W - bw, cxm - bw / 2)), oy = Math.max(0, Math.min(H - bh, cym - bh / 2)), sc = Wd / bw, Hd = Math.round(bh * sc);
+    const cv = document.createElement("canvas"); cv.width = Wd; cv.height = Hd; const x = cv.getContext("2d");
+    if (src) x.drawImage(src, ox, oy, bw, bh, 0, 0, Wd, Hd); else { x.fillStyle = "#0a1222"; x.fillRect(0, 0, Wd, Hd); }
+    x.fillStyle = "rgba(5,9,19,.22)"; x.fillRect(0, 0, Wd, Hd);
+    const P = id => { const p = raw(id); return [(p[0] - ox) * sc, (p[1] - oy) * sc]; };
+    // skeleton
+    x.lineCap = "round"; x.lineWidth = 3;
+    for (const [a, b] of BONES) { const [x1, y1] = P(a), [x2, y2] = P(b); if (![x1, y1, x2, y2].every(isFinite)) continue;
+      const L = a % 2 === 1 && b % 2 === 1 && a > 10, R = a % 2 === 0 && b % 2 === 0 && a > 10; x.strokeStyle = L ? "rgba(63,220,255,.85)" : R ? "rgba(255,122,92,.85)" : "rgba(234,243,255,.75)";
+      x.beginPath(); x.moveTo(x1, y1); x.lineTo(x2, y2); x.stroke(); }
+    const [cx, cy] = P("com"); if (isFinite(cx)) { x.fillStyle = "#ffc46b"; x.beginPath(); x.arc(cx, cy, 6, 0, 7); x.fill(); }
+    // annotations
+    const labels = [];
+    for (const it of items) { const st = it.m.implausible ? "implaus" : it.m.status || "info", col = KCOL[st] || KCOL.info; x.strokeStyle = col; x.fillStyle = col; x.lineWidth = 4;
+      if (it.t === "ang") { const [ax, ay] = P(it.a), [bx, by] = P(it.b), [qx, qy] = P(it.c); if (![ax, ay, bx, by, qx, qy].every(isFinite)) continue;
+        x.beginPath(); x.moveTo(ax, ay); x.lineTo(bx, by); x.lineTo(qx, qy); x.stroke();
+        const a1 = Math.atan2(ay - by, ax - bx), a2 = Math.atan2(qy - by, qx - bx); let d = a2 - a1; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
+        x.globalAlpha = .28; x.beginPath(); x.moveTo(bx, by); x.arc(bx, by, 30, a1, a1 + d, d < 0); x.closePath(); x.fill(); x.globalAlpha = 1;
+        x.beginPath(); x.arc(bx, by, 30, a1, a1 + d, d < 0); x.stroke(); labels.push([bx, by, it, col]); }
+      else if (it.t === "seg") { const [ax, ay] = P(it.a), [bx, by] = P(it.b); if (![ax, ay, bx, by].every(isFinite)) continue;
+        x.beginPath(); x.moveTo(ax, ay); x.lineTo(bx, by); x.stroke();
+        x.save(); x.setLineDash([6, 6]); x.lineWidth = 2; x.globalAlpha = .8; x.beginPath(); x.moveTo(ax, ay);
+        const len = Math.hypot(bx - ax, by - ay); if (it.ref === "v") x.lineTo(ax, ay - len); else x.lineTo(ax + Math.sign(bx - ax || 1) * len, ay); x.stroke(); x.restore();
+        labels.push([(ax + bx) / 2, (ay + by) / 2, it, col]); }
+      else if (it.t === "dist") { const [ax, ay] = P(it.a), [bx, by] = P(it.b); if (![ax, ay, bx, by].every(isFinite)) continue;
+        x.save(); x.setLineDash([4, 4]); x.lineWidth = 2; x.beginPath(); x.moveTo(bx, by); x.lineTo(bx, ay); x.stroke(); x.restore();
+        x.lineWidth = 4; x.beginPath(); x.moveTo(ax, ay); x.lineTo(bx, ay); x.stroke(); labels.push([(ax + bx) / 2, ay - 14, it, col]); } }
+    // label boxes (avoid overlaps by stacking)
+    x.font = "bold 15px system-ui,sans-serif"; const placed = [];
+    for (const [lx, ly, it, col] of labels) { const m = it.m, v = `${it.label} ${fmt(m.value, m.unit === "m" ? 2 : m.dp ?? 0)}${m.unit === "°" ? "°" : " " + (m.unit || "")}`,
+        t2 = m.implausible ? "check: not measurable" : m.ref ? `target ${m.ref.lo}–${m.ref.hi}${m.ref.unit === "°" ? "°" : ""}` : "";
+      const w = Math.max(x.measureText(v).width, t2 ? x.measureText(t2).width * .85 : 0) + 18, h = t2 ? 42 : 26;
+      let bx = Math.min(Wd - w - 6, Math.max(6, lx + 16)), by = Math.min(Hd - h - 6, Math.max(6, ly - h / 2));
+      for (let k = 0; k < 12 && placed.some(p => !(bx + w < p[0] || bx > p[0] + p[2] || by + h < p[1] || by > p[1] + p[3])); k++) by = Math.min(Hd - h - 6, by + h + 4) === by ? Math.max(6, by - h - 4) : by + h + 4;
+      placed.push([bx, by, w, h]);
+      x.fillStyle = "rgba(5,9,19,.86)"; x.strokeStyle = col; x.lineWidth = 2; x.beginPath(); x.roundRect ? x.roundRect(bx, by, w, h, 8) : x.rect(bx, by, w, h); x.fill(); x.stroke();
+      x.fillStyle = col; x.font = "bold 15px system-ui,sans-serif"; x.fillText(v, bx + 9, by + 18);
+      if (t2) { x.fillStyle = "#c9d6ea"; x.font = "12.5px system-ui,sans-serif"; x.fillText(t2, bx + 9, by + 35); } }
+    // title bar
+    x.fillStyle = "rgba(5,9,19,.8)"; x.fillRect(0, 0, Wd, 30); x.fillStyle = "#ffd98a"; x.font = "bold 14px system-ui,sans-serif";
+    x.fillText(title.toUpperCase(), 10, 20);
+  return cv.toDataURL("image/jpeg", .88);
+}
+async function keyframes() {
+  const tok = ++kfToken; KF = []; if (!OUT) return; const specs = kfSpecs(), haveVid = !!(vid.src && MAP && vid.readyState >= 1 && RAW && vid.videoWidth === RAW.W);
+  const Wd = 720, keep = cur;
+  for (const sp of specs) {
+    if (tok !== kfToken) return;
+    if (haveVid) await seek(vid, MAP[sp.i]);
+    const url = renderStill(haveVid ? vid : null, RAW.W, RAW.H, id => ptOf(id, sp.i), sp.items, `${sp.title} · frame ${sp.i + 1} · ${(sp.i / OUT.fps * 1000).toFixed(0)} ms`);
+    KF.push({ title: sp.title, i: sp.i, url, items: sp.items.map(it => ({ label: it.label, m: it.m })) });
+  }
+  if (tok !== kfToken) return; kfShow(); if (haveVid) goFrame(keep);
+}
+function kfShow() { const card = $("kfCard"); if (!card) return; if (!KF.length) { card.hidden = true; return; } card.hidden = false;
+  $("kf").innerHTML = KF.map(k => `<figure class="kff"><img src="${k.url}" alt="${esc(k.title)} with joint angles marked"><figcaption><b>${esc(k.title)}</b> ${k.items.map(it => { const m = it.m, st = m.implausible ? "implaus" : m.status || "info";
+    return `<span class="tag ${st}">${esc(it.label)} ${fmt(m.value, m.unit === "m" ? 2 : m.dp ?? 0)}${m.unit === "°" ? "°" : " " + esc(m.unit || "")}</span>`; }).join(" ")}</figcaption></figure>`).join("")
+    + `<p class="note">Red = work on, amber = watch, green = on target, grey = couldn't be measured reliably. Dashed lines are the vertical/horizontal reference.</p>`; }
+
+
+/* ---------- angles on any single frame (photo or pinned video frame) ---------- */
+function frameItems(raw, mode, dirOverride) {
+  const g = id => raw(id), hipM = g("hipM"), shM = g("shM"), nose = g(0), earM = [(g(7)[0] + g(8)[0]) / 2, (g(7)[1] + g(8)[1]) / 2];
+  let dir = dirOverride || Math.sign((isFinite(earM[0]) ? nose[0] - earM[0] : 0) || (shM[0] - hipM[0]) || 1);
+  const R2D = 180 / Math.PI, down = (a, b) => Math.atan2((b[0] - a[0]) * dir, b[1] - a[1]) * R2D;
+  const lean = Math.atan2((shM[0] - hipM[0]) * dir, hipM[1] - shM[1]) * R2D;
+  const S = BIO.SIDES, leg = s => { const hp = g(S[s].hip), kn = g(S[s].kn), an = g(S[s].an), th = down(hp, kn), sk = down(kn, an); return { s, th, sk, knee: 180 - (th - sk), shin: -sk }; };
+  const L = leg("L"), Rr = leg("R"), F = L.th >= Rr.th ? L : Rr, Bk = F === L ? Rr : L;
+  const refs = (BIO.REF && JSON.parse(JSON.stringify(BIO.REF))) || {}; for (const k in B.refs || {}) Object.assign(refs[k] = refs[k] || {}, B.refs[k]);
+  const rm = /sprint_accel|sprint_block/.test(mode) ? "sprint_accel" : mode === "sprint_maxv" ? "sprint_maxv" : null, RF = rm ? (refs[rm] || {}) : {};
+  const mk = (value, ref) => ({ value, unit: "°", dp: 0, ref, status: ref ? BIO.grade(value, ref) : "info" });
+  const items = [
+    { t: "seg", a: "hipM", b: "shM", ref: "v", label: "Trunk lean", m: mk(lean, rm === "sprint_accel" ? RF.trunkTO : rm === "sprint_maxv" ? RF.trunkTD : null) },
+    { t: "ang", a: "knL", b: "hipM", c: "knR", label: "Thigh split", m: mk(Math.abs(L.th - Rr.th), rm === "sprint_accel" ? RF.sepTO : null) },
+    { t: "ang", a: S[F.s].hip, b: S[F.s].kn, c: S[F.s].an, label: "Front knee", m: mk(F.knee, null) },
+    { t: "ang", a: S[Bk.s].hip, b: S[Bk.s].kn, c: S[Bk.s].an, label: "Rear knee", m: mk(Bk.knee, null) },
+    { t: "seg", a: S[F.s].kn, b: S[F.s].an, ref: "v", label: "Front shin", m: mk(F.shin, rm ? RF.shinTD : null) } ];
+  return { items, dir, front: F.s };
+}
+const ptRaw = (lm, W, H) => id => { if (id === "hipM") return [(lm[23][0] + lm[24][0]) / 2 * W, (lm[23][1] + lm[24][1]) / 2 * H]; if (id === "shM") return [(lm[11][0] + lm[12][0]) / 2 * W, (lm[11][1] + lm[12][1]) / 2 * H];
+  if (id === "knL") return [lm[25][0] * W, lm[25][1] * H]; if (id === "knR") return [lm[26][0] * W, lm[26][1] * H]; if (id === "com") return [NaN, NaN];
+  const p = lm[id]; return p && (p[2] == null || p[2] > .2) ? [p[0] * W, p[1] * H] : [NaN, NaN]; };
+
+/* ---------- photo / still analysis ---------- */
+let imgLM = null, PH = null;
+async function loadImageModel() { if (imgLM) return imgLM; const { FilesetResolver, PoseLandmarker } = await import(`${MP_URL}/vision_bundle.mjs`);
+  const fileset = await FilesetResolver.forVisionTasks(`${MP_URL}/wasm`), key = $("model").value === "lite" ? "full" : $("model").value;
+  const opts = d => ({ baseOptions: { modelAssetPath: modelUrl(key), delegate: d }, runningMode: "IMAGE", numPoses: 5, minPoseDetectionConfidence: .35 });
+  try { imgLM = await PoseLandmarker.createFromOptions(fileset, opts("GPU")); } catch { imgLM = await PoseLandmarker.createFromOptions(fileset, opts("CPU")); } return imgLM; }
+$("photoBtn").onclick = () => $("filePhoto").click();
+$("filePhoto").addEventListener("change", async e => { const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+  const img = new Image(); img.src = URL.createObjectURL(f); await img.decode();
+  $("photoBox").hidden = false; $("photoNote").textContent = "Finding the athlete…"; $("photoOut").removeAttribute("src");
+  try { const lm = await loadImageModel(), r = lm.detect(img), list = (r.landmarks || []).map(p => p.map(q => [q.x, q.y, q.visibility ?? 1]));
+    photoFromLandmarks(img, list); }
+  catch (err) { $("photoNote").textContent = /fetch|import/i.test(err?.message || "") ? "Couldn't load the pose model — connect to the internet once." : "Couldn't analyse the photo: " + (err?.message || err); } });
+function photoFromLandmarks(img, list, sel, dir) {
+  if (!list.length) { $("photoBox").hidden = false; $("photoNote").textContent = "No person found — use a clearer, side-on photo with the whole body in view."; return; }
+  const W = img.naturalWidth, H = img.naturalHeight, ar = W / H, i = sel != null ? sel % list.length : BIO.largestPerson(list, ar);
+  const mode = $("mode").value, raw = ptRaw(list[i], W, H), fi = frameItems(raw, mode, dir), name = curAth().name;
+  const title = `${name} · photo check · ${MODE_NAME[mode] || ""}`, url = renderStill(img, W, H, raw, fi.items, title);
+  PH = { img, list, sel: i, dir: fi.dir, url, items: fi.items, title };
+  $("photoBox").hidden = false; $("photoOut").src = url;
+  $("photoChips").innerHTML = fi.items.map(it => `<span class="tag ${it.m.status}">${esc(it.label)} ${fmt(it.m.value, 0)}°${it.m.ref ? ` <small>(${it.m.ref.lo}–${it.m.ref.hi})</small>` : ""}</span>`).join(" ");
+  $("photoNote").textContent = `${list.length > 1 ? `${list.length} people found — showing person ${i + 1} (tap "Next person" if it's not the athlete). ` : ""}Running ${fi.dir > 0 ? "left → right" : "right → left"}. One frame only: the phase (touchdown, toe-off, flight) is judged by eye, and angles are only accurate when the camera is side-on at 90° — a camera looking along the lane distorts them. Use video analysis for timings and contacts.`;
+}
+$("photoNext").onclick = () => PH && photoFromLandmarks(PH.img, PH.list, PH.sel + 1, PH.dir);
+$("photoDir").onclick = () => PH && photoFromLandmarks(PH.img, PH.list, PH.sel, -PH.dir);
+$("photoSave").onclick = () => { if (!PH) return; fetch(PH.url).then(r => r.blob()).then(b => dl(b, `${curAth().name}-photo-check.jpg`)); };
+$("photoAdd").onclick = () => { if (!PH) return; KF.push({ title: "Photo check", i: -1, url: PH.url, items: PH.items.map(it => ({ label: it.label, m: it.m })) }); kfShow(); toast("Added to the report (Report tab → Key positions)"); };
+window.__photoFromLandmarks = photoFromLandmarks;
+
+/* ---------- pin the current video frame into the report ---------- */
+$("bPin").onclick = () => { if (!OUT) return toast("Analyse a video first");
+  const raw = id => ptOf(id, cur), fi = frameItems(raw, OUT.opt.mode, OUT.dir);
+  const haveVid = !!(vid.src && vid.videoWidth === RAW.W);
+  const url = renderStill(haveVid ? vid : null, RAW.W, RAW.H, raw, fi.items, `${OUT.ath.name} · frame ${cur + 1} · ${(cur / OUT.fps * 1000).toFixed(0)} ms`);
+  KF.push({ title: `Frame ${cur + 1}`, i: cur, url, items: fi.items.map(it => ({ label: it.label, m: it.m })) }); kfShow(); toast("Frame added to the report (Key positions)"); };
+
 /* exports */
 function dl(blob, name) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name.replace(/[^\w.\-]+/g, "_"); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
 function summaryText(o = OUT) { const lines = [`${o.ath.name} — ${MODE_NAME[o.opt.mode]} (${new Date(o.date).toLocaleDateString("en-AU")})`];
@@ -352,10 +530,12 @@ $("csvBtn").onclick = () => { if (!OUT) return; const A = OUT.angles, hd = ["fra
   const rows = [hd.join(",")]; for (let i = 0; i < OUT.n; i++) rows.push([i + 1, (i / OUT.fps * 1000).toFixed(1), A.trunk[i], ...["L", "R"].flatMap(s => ["hip", "knee", "ankle", "thigh", "shin", "shoulder", "elbow"].map(k => A[s][k][i])), OUT.com.f[i], OUT.com.u[i], OUT.com.vf[i], OUT.com.vu[i], stanceAt(i).join("+")].map(v => typeof v === "number" ? v.toFixed(3) : v).join(","));
   rows.push("", "metric,value,unit,L,R,status"); OUT.metrics.forEach(m => rows.push([`"${m.label}"`, m.text || fmt(m.value, 4), m.unit, fmt(m.L, 4), fmt(m.R, 4), m.status || ""].join(",")));
   dl(new Blob([rows.join("\n")], { type: "text/csv" }), `${OUT.ath.name}-${OUT.opt.mode}-${OUT.date.slice(0, 10)}.csv`); };
-$("jsonBtn").onclick = () => { if (!OUT) return; dl(new Blob([JSON.stringify({ v: 1, ath: OUT.ath, date: OUT.date, opt: OUT.opt, raw: RAW, map: MAP, events: manual })], { type: "application/json" }), `${OUT.ath.name}-${OUT.opt.mode}-${OUT.date.slice(0, 10)}-data.json`); };
+$("jsonBtn").onclick = () => { if (!OUT) return; dl(new Blob([JSON.stringify({ v: 1, ath: OUT.ath, date: OUT.date, opt: OUT.opt, raw: RAW, map: MAP, events: manual, keyframes: KF.map(k => ({ title: k.title, i: k.i, url: k.url })) })], { type: "application/json" }), `${OUT.ath.name}-${OUT.opt.mode}-${OUT.date.slice(0, 10)}-data.json`); };
 $("loadJson").onclick = () => $("jsonIn").click();
 $("jsonIn").addEventListener("change", async e => { const f = e.target.files[0]; e.target.value = ""; if (!f) return;
-  try { const d = JSON.parse(await f.text()); RAW = d.raw; MAP = d.map; OPT = d.opt; run(d.events && d.events.some(x => !x.auto) ? d.events.filter(x => x.side === "L" || x.side === "R") : undefined); OUT.date = d.date; OUT.ath = d.ath; renderReport(); toast("Loaded — video isn't stored, so the Viewer shows the skeleton only"); }
+  try { const d = JSON.parse(await f.text()); RAW = d.raw; MAP = d.map; OPT = d.opt; run(d.events && d.events.some(x => !x.auto) ? d.events.filter(x => x.side === "L" || x.side === "R") : undefined); OUT.date = d.date; OUT.ath = d.ath;
+    if (Array.isArray(d.keyframes) && d.keyframes.length) { kfToken++; KF = d.keyframes.map(k => ({ ...k, items: (kfSpecs().find(s => s.i === k.i) || { items: [] }).items.map(it => ({ label: it.label, m: it.m })) })); }
+    renderReport(); toast(d.keyframes && d.keyframes.length ? "Loaded with the marked video stills" : "Loaded — this file has no video stills, so key positions show the skeleton only"); }
   catch { toast("That file isn't Biomech Lab data"); } });
 $("saveBtn").onclick = () => { if (!OUT) return; const a = OUT.ath; if (a.id !== "me" && !$("consent").checked) return toast("Tick video consent for this athlete first");
   B.sessions.push({ id: Date.now().toString(36), athleteId: a.id, athleteName: a.name, date: OUT.date, mode: OUT.opt.mode, fps: OUT.fps, opt: { view: OUT.opt.view, camera: OUT.opt.camera, height: OUT.opt.height, mass: OUT.opt.mass },

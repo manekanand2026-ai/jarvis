@@ -88,3 +88,14 @@ Video biomechanics on the phone. Open from the "Biomech Lab →" link in the Jar
 - **Sheet stays private.** Only the owner's Google account opens the Sheet; the script is bound to it, so no sheet ID is published.
 - **Phone.** Use a screen lock on the measuring phone; anyone holding an unlocked phone can open the app's local data.
 - One platform: Jarvis (body composition) and Biomech Lab are pages of the same app and share the Solar Forge design.
+
+### Biomech Lab v2.1 (5 Dec 2026) — report rework
+- **Quality gate:** every value is checked against physically possible ranges; impossible values show "Check" and are never graded. A data-quality score (detection, frame rate, camera, hidden frames, impossible values) decides whether the clip is reliable. Unreliable clips get no technique index, no cues and no training plan — only the reasons and how to re-film.
+- **Key positions:** annotated stills from the video at the key moments of each movement (e.g. block start: 'set', block exit, first touchdown), cropped around the athlete, with skeleton, angle arcs and reference lines. Red = work on, amber = watch, green = on target, grey = not measurable; target ranges printed beside each angle. Included in Print / PDF.
+- **Training plan:** each real weakness becomes a prioritised plan item — why it matters, sessions with dose and coaching cue, frequency and what to re-test — fitted to the coach's rules (48 h between high-intensity sprint sessions, time-based sled loads, re-test in the 3 + 1 test week).
+- Fixed: block time 0.000 s / NaN% when the block phase isn't visible; clearer hidden-frame message.
+
+### Biomech Lab v2.2 (5 Dec 2026)
+- **📷 Analyse a photo / still:** pick a photo or screenshot from real footage; the pose model finds the athlete (Next person if several), measures trunk lean, thigh split, front/rear knee and front shin, and draws them on the real image with targets for the chosen movement. Download the image or add it to the report.
+- **📌 Add this frame to report** (Viewer): pins any video frame, marked up the same way, into Key positions.
+- Key-position stills, photo checks and pinned frames all use one renderer on the real image, cropped around the athlete; Export full data keeps the marked stills.

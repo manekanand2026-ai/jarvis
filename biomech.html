@@ -51,7 +51,13 @@ th,td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left;vertic
 th{color:var(--mute);font-weight:600;font-size:11px;letter-spacing:.08em;text-transform:uppercase}
 .n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .tag{display:inline-block;padding:2px 10px;border-radius:99px;font-size:11.5px;font-weight:600;background:var(--cyd);color:var(--cy);white-space:nowrap;border:1px solid rgba(63,220,255,.25)}
-.tag.ok{background:rgba(75,227,154,.1);color:var(--ok);border-color:rgba(75,227,154,.3)}.tag.warn{background:rgba(255,196,107,.1);color:var(--am);border-color:rgba(255,196,107,.3)}.tag.bad{background:rgba(255,111,92,.12);color:var(--co);border-color:rgba(255,111,92,.35)}
+.tag.ok{background:rgba(75,227,154,.1);color:var(--ok);border-color:rgba(75,227,154,.3)}.tag.warn{background:rgba(255,196,107,.1);color:var(--am);border-color:rgba(255,196,107,.3)}.tag.bad{background:rgba(255,111,92,.12);color:var(--co);border-color:rgba(255,111,92,.35)}.tag.implaus{background:rgba(154,166,184,.1);color:#b7c2d3;border-color:rgba(154,166,184,.45);border-style:dashed}
+.unrel{margin-top:14px;padding:12px 14px;border-radius:14px;border:1px solid rgba(255,111,92,.55);background:rgba(255,111,92,.1);font-size:14px}.unrel b{color:#ffb3a8}.unrel ul{margin:6px 0;padding-left:18px;color:#ffd6cf}.unrel span{color:var(--mute)}
+.kfgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}.kff{margin:0;background:rgba(5,10,20,.6);border:1px solid var(--line);border-radius:14px;overflow:hidden;break-inside:avoid}
+.kff img{display:block;width:100%;height:auto}.kff figcaption{padding:8px 10px;font-size:13px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.pl{padding:12px 0;border-bottom:1px solid var(--line);break-inside:avoid}.pl:last-of-type{border-bottom:0}.plh{display:flex;gap:10px;align-items:flex-start}
+.pn{flex:none;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-weight:800;color:#1c0f00;background:linear-gradient(135deg,var(--gold2),var(--gold))}
+table.pt td,table.pt th{font-size:13.5px}
 .note{font-size:13px;color:var(--mute)}
 .warnbox{border:1px solid rgba(255,196,107,.45);background:rgba(58,42,12,.55);color:#ffe2ad;border-radius:14px;padding:10px 14px;font-size:14px;margin-bottom:10px}
 .guide{padding:12px 14px;border-radius:14px;background:linear-gradient(135deg,rgba(63,220,255,.08),rgba(255,179,71,.06));border:1px solid rgba(63,220,255,.18);font-size:14px;margin-top:12px}.guide b{color:var(--gold2)}
@@ -100,13 +106,13 @@ header h1{font-size:15px;letter-spacing:.1em;white-space:nowrap}header .sub{font
 #mTbl td.mv{grid-column:2;grid-row:1;text-align:right;font-size:17px}#mTbl td.ml{grid-column:1;grid-row:1}#mTbl td.ms{grid-column:2;grid-row:2;text-align:right}
 #mTbl td.mx{grid-column:1;grid-row:2;font-size:12px;color:var(--mute);display:flex;gap:12px;flex-wrap:wrap}#mTbl td.mx span:empty{display:none}}
 @media(min-width:900px){.cols{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:16px}}
-@media print{nav,header select,header a,.noprint{display:none!important}body{background:#fff;color:#000;padding:0}.card{border-color:#ccc;background:#fff;backdrop-filter:none}.card::before,.card::after{display:none}main>section{display:none}#tab-report{display:block!important}.tag{border:1px solid #999}header h1{color:#000}.ring .v b,.kpi b{color:#000}}
+@media print{.kff,.pl{break-inside:avoid}#kfCard,#planCard{display:block!important}.unrel{border-color:#c00}nav,header select,header a,.noprint{display:none!important}body{background:#fff;color:#000;padding:0}.card{border-color:#ccc;background:#fff;backdrop-filter:none}.card::before,.card::after{display:none}main>section{display:none}#tab-report{display:block!important}.tag{border:1px solid #999}header h1{color:#000}.ring .v b,.kpi b{color:#000}}
 </style>
 </head>
 <body>
 <header>
   <div class="orb" aria-hidden="true"></div>
-  <div><h1>Biomech Lab</h1><div class="sub">Sam · Jarvis · v2.0</div></div>
+  <div><h1>Biomech Lab</h1><div class="sub">Sam · Jarvis · v2.2</div></div>
   <select id="ath" aria-label="Athlete"></select>
   <a href="index.html">← Jarvis</a>
 </header>
@@ -169,12 +175,21 @@ header h1{font-size:15px;letter-spacing:.1em;white-space:nowrap}header .sub{font
           <input type="file" id="fileRec" accept="video/*" capture="environment" hidden>
           <input type="file" id="filePick" accept="video/*" hidden>
         </div>
+        <div class="row" style="margin-top:8px"><label class="f" style="flex:0 0 auto"><span>&nbsp;</span><button type="button" id="photoBtn">📷 Analyse a photo / still</button></label>
+          <input type="file" id="filePhoto" accept="image/*" hidden></div>
         <p class="note" id="vidInfo">No video loaded.</p>
         <div class="stage" id="prevStage" hidden><video id="prev" controls playsinline muted></video><canvas id="pickCv" hidden style="pointer-events:auto;cursor:crosshair"></canvas></div>
         <div class="row" style="margin-top:8px" id="pickRow" hidden><button type="button" class="pri" id="athBtn">👤 Pick the athlete</button><span class="note" id="pickInfo">If other people are in the video, tap the athlete so Jarvis follows only them.</span></div>
         <div class="row" style="margin-top:8px" id="trimRow" hidden>
           <button type="button" id="setStart">Start here</button><button type="button" id="setEnd">End here</button>
           <span class="note" id="trimInfo"></span>
+        </div>
+        <div id="photoBox" hidden style="margin-top:14px">
+          <h2>Photo check</h2>
+          <img id="photoOut" alt="Athlete photo with joint angles marked" style="width:100%;border-radius:14px;border:1px solid var(--line)">
+          <div class="chips" id="photoChips"></div>
+          <p class="note" id="photoNote"></p>
+          <div class="row"><button type="button" id="photoNext">Next person</button><button type="button" id="photoDir">Flip running direction</button><button type="button" id="photoSave">Download image</button><button type="button" class="pri" id="photoAdd">Add to report</button></div>
         </div>
       </div>
     </div>
@@ -210,7 +225,7 @@ header h1{font-size:15px;letter-spacing:.1em;white-space:nowrap}header .sub{font
       <input type="range" id="scrub" min="0" max="0" value="0" style="width:100%;margin-top:8px" aria-label="Frame">
       <div class="ctrls">
         <button id="bBack10">−10</button><button id="bBack">◀</button><button id="bPlay">▶ Play</button><button id="bFwd">▶</button><button id="bFwd10">+10</button>
-        <button id="bShot">Save frame</button>
+        <button id="bShot">Save frame</button><button id="bPin" class="pri">📌 Add this frame to report</button>
       </div>
       <div class="ctrls note">
         <label><input type="checkbox" id="oAngles" checked> Angles</label>
@@ -239,6 +254,8 @@ header h1{font-size:15px;letter-spacing:.1em;white-space:nowrap}header .sub{font
 <section id="tab-report" hidden>
   <div class="card" id="repHead"><p class="note">Analyse a video first.</p></div>
   <div id="repWarn"></div>
+  <div class="card" id="kfCard" hidden><h2>Key positions</h2><div id="kf" class="kfgrid"></div></div>
+  <div class="card" id="planCard" hidden><h2>Training plan to fix the weaknesses</h2><div id="plan"></div></div>
   <div class="cols">
     <div class="card"><h2>Measurements</h2><div class="scroll"><table id="mTbl"><thead><tr><th>Measure</th><th class="n">Value</th><th class="n">L</th><th class="n">R</th><th class="n">L/R diff</th><th class="n">Reference</th><th></th></tr></thead><tbody></tbody></table></div></div>
     <div class="card"><h2>Coach's read</h2><div id="cues"></div></div>
