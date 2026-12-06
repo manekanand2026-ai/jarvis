@@ -344,24 +344,29 @@ function blockStart(c, out) {
   const snap = (i, back = true) => { if (seen(i)) return i; const lim = Math.round(fs * .2); for (let d = 1; d <= lim; d++) { const p = back ? [i - d, i + d] : [i + d, i - d]; for (const j of p) if (seen(j)) return j; } return i; };
   const rel = lowpass(fillAll(com.f.map((f, i) => f - footLow(c, front, i).mid)), 6, fs), relV = deriv(rel, fs), vu = lowpass(fillAll(com.vu.slice()), 6, fs);
   const w1 = Math.max(2, Math.round(fs * .08)), w3 = Math.max(3, Math.round(fs * .12));
+  const pan = o.camera === "pan", toeUs = {}, toeFs = {};
+  for (const s of ["L", "R"]) { toeUs[s] = fillAll([...Array(n).keys()].map(i => c.U(SIDES[s].toe, i))); toeFs[s] = fillAll([...Array(n).keys()].map(i => c.F(SIDES[s].toe, i))); }
+  // a real start = forward drive that keeps going AND a foot leaving its block soon after (rules out the rise from 'marks' to 'set')
+  const realStart = i => { const e45 = Math.min(n - 1, i + Math.round(fs * .45)), e70 = Math.min(n - 1, i + Math.round(fs * .7));
+    let gain = -Infinity; for (let k = i; k <= e45; k++) gain = Math.max(gain, rel[k] - rel[i]); if (gain < .12) return false;
+    for (const s of ["L", "R"]) { const u0 = toeUs[s][i], f0 = toeFs[s][i]; let run = 0;
+      for (let k = i + 1; k <= e70; k++) { const d = Math.hypot(pan ? 0 : toeFs[s][k] - f0, toeUs[s][k] - u0); run = d > .06 ? run + 1 : 0; if (run >= 2) return true; } }
+    return false; };
   let drive = -1, how = "sustained";
   for (let i = 1; i < n - w1; i++) { let ok = true; for (let k = 0; k <= w1; k++) if (!(relV[i + k] > .5)) { ok = false; break; }
-    if (ok && rel[Math.min(n - 1, i + w3)] - rel[i] > .06) { drive = i; break; } }
-  if (drive < 0) { // fallback: the hips move clearly ahead of the front block foot
-    const base = median(rel.slice(0, q0)); for (let i = 1; i < n - 2; i++) if (rel[i] - base > .12 && rel[i + 1] - base > .12 && rel[i + 2] - base > .12) { drive = i; how = "displacement"; break; }
-    if (drive >= 0) while (drive > 1 && rel[drive - 1] - base > .03) drive--; }
-  if (drive < 0) { // last resort: report the set position and the steps without block timing
-    let best = -1, bv = Infinity; for (let i = 0; i < Math.round(n * .6); i++) if (seen(i)) { const v = Math.abs(relV[i]) + Math.abs(vu[i]); if (v < bv) { bv = v; best = i; } }
-    c.warn.push("The start movement couldn't be timed (athlete missing in too many frames around the gun). 'Set' angles and the steps are still shown — block times need a clearer clip.");
-    if (best >= 0) { out.block = { marks: -1, set: best, onset: -1, drive: -1, rearOff: -1, frontOff: -1, front, rear, partial: true };
-      const inc = (s, k, i) => 180 - A[s][k][i];
-      const M0 = (k, l, v, u, dp) => metric(out, k, l, v, u, { dp, ref: ref[k], status: grade(v, ref[k]) });
-      M0("rearKneeSet", "Rear knee angle in 'set' (180 = straight)", inc(rear, "knee", best), "°", 0); M0("frontKneeSet", "Front knee angle in 'set'", inc(front, "knee", best), "°", 0);
-      M0("frontHipSet", "Front hip angle in 'set' (trunk–thigh)", inc(front, "hip", best), "°", 0); M0("trunkSet", "Trunk to horizontal in 'set' (+ = hips above shoulders)", A.trunk[best] - 90, "°", 0); }
-    const ground = groundLine(c, ["L", "R"]); out.ground = ground; const cs = contacts(c, ground, .055 * c.legLen).filter(x => !x.edge && x.td > best + fs * .2);
-    out.events = cs.map(x => ({ side: x.side, td: x.td, to: x.to, auto: true }));
-    if (cs.length) { runningFromEvents(c, out, cs, c.REFS.sprint_accel || {}); out.steps.forEach((x, k) => x.phase = k < 4 ? "first" : "later"); }
-    return; }
+    if (ok && rel[Math.min(n - 1, i + w3)] - rel[i] > .06 && realStart(i)) { drive = i; break; } }
+  if (drive < 0) { // fallback: the hips move clearly ahead of the front block foot and stay ahead
+    const base = median(rel.slice(0, q0)); for (let i = 1; i < n - 2; i++) if (rel[i] - base > .12 && rel[i + 1] - base > .12 && rel[i + 2] - base > .12) { let d0 = i; while (d0 > 1 && rel[d0 - 1] - base > .03) d0--; if (realStart(d0)) { drive = d0; how = "displacement"; break; } } }
+  // Partial report when the block exit isn't in the data: 'set' = the last still frame, 'marks' = an earlier still with a lower CoM
+  const still0 = i => seen(i) && Math.abs(relV[i]) < .15 && Math.abs(vu[i]) < .15;
+  const partial = (upto, msg) => { c.warn.push(msg); let st = -1; for (let i = Math.min(n - 1, upto); i >= 0; i--) if (still0(i)) { st = i; break; }
+    if (st < 0) return; let mk = -1; { let j = st; while (j > 0 && (still0(j) || !seen(j))) j--; let lo = Infinity, li = -1; for (let i = 0; i <= j; i++) if (seen(i) && com.u[i] < lo) { lo = com.u[i]; li = i; } if (li >= 0 && com.u[st] - lo > .05) mk = li; }
+    out.block = { marks: mk, set: st, onset: -1, drive: -1, rearOff: -1, frontOff: -1, front, rear, partial: true };
+    const inc = (s, k, i) => 180 - A[s][k][i], M0 = (k, l, v, u, dp) => metric(out, k, l, v, u, { dp, ref: ref[k], status: grade(v, ref[k]) });
+    M0("rearKneeSet", "Rear knee angle in 'set' (180 = straight)", inc(rear, "knee", st), "°", 0); M0("frontKneeSet", "Front knee angle in 'set'", inc(front, "knee", st), "°", 0);
+    M0("frontHipSet", "Front hip angle in 'set' (trunk–thigh)", inc(front, "hip", st), "°", 0); M0("rearHipSet", "Rear hip angle in 'set'", inc(rear, "hip", st), "°", 0);
+    M0("trunkSet", "Trunk to horizontal in 'set' (+ = hips above shoulders)", A.trunk[st] - 90, "°", 0); };
+  if (drive < 0) { partial(n - 1, "No start out of the blocks was found in the analysed frames — the athlete stays in the blocks, or was lost when he started moving. 'Set' angles are shown; block times and steps need the drive to be in the clip (see the tracking note above)."); return; }
   if (how !== "sustained") c.warn.push("Start found from hip movement (frames missing around the gun) — block timings are approximate.");
   // walk back from the drive to the first movement, but never past the still 'set' hold (max 0.25 s)
   let onset = drive; const still = i => Math.hypot(relV[i], vu[i]) < .12;
@@ -374,7 +379,7 @@ function blockStart(c, out) {
   const pre = relV.slice(Math.max(0, onset - Math.round(fs * .3)), onset).map(Math.abs);
   if (onset < Math.max(2, fs * .08) || !pre.length || median(pre) > .25) {   // no still 'set' before the drive: the clip began after the gun
     c.warn.push("The clip starts after the athlete was already moving, so the 'set' position and block phase can't be measured. Start recording in 'set' (before the gun). The steps below are still analysed.");
-    const ground = groundLine(c, ["L", "R"]); out.ground = ground; const cs = contacts(c, ground, .055 * c.legLen).filter(x => !x.edge);
+    const ground = groundLine(c, ["L", "R"]); out.ground = ground; const cs = contacts(c, ground, .055 * c.legLen).filter(x => !x.edge && x.td >= drive && (x.to - x.td + 1) / fs >= .05 && (x.to - x.td + 1) / fs <= .35);
     out.events = cs.map(x => ({ side: x.side, td: x.td, to: x.to, auto: true }));
     if (cs.length) { runningFromEvents(c, out, cs, c.REFS.sprint_accel || {}); out.steps.forEach((x, k) => x.phase = k < 4 ? "first" : "later"); }
     return; }
@@ -383,13 +388,11 @@ function blockStart(c, out) {
   const comU = fillAll(com.u.slice());
   let marks = -1; { let j = set0; while (j > 0 && Math.abs(relV[j]) < .25 && Math.abs(vu[j]) < .25) j--;               // skip the set hold
     if (j > 2) { let lo = Infinity, li = -1; for (let i = 0; i <= j; i++) if (seen(i) && com.u[i] < lo) { lo = com.u[i]; li = i; } if (li >= 0 && comU[set] - lo > .05) { marks = li; for (let i = li; i <= j; i++) if (seen(i) && com.u[i] < lo + .01) marks = i; } } }
-  const pan = o.camera === "pan", toeUs = {}, toeFs = {};
-  for (const s of ["L", "R"]) { toeUs[s] = fillAll([...Array(n).keys()].map(i => c.U(SIDES[s].toe, i))); toeFs[s] = fillAll([...Array(n).keys()].map(i => c.F(SIDES[s].toe, i))); }
   const leave = s => { const u0 = toeUs[s][set0], f0s = toeFs[s][set0], hold = Math.max(2, Math.round(fs * .02)), thr = pan ? .04 : .05;
     const moved = i => { const du = toeUs[s][i] - u0, df = pan ? 0 : toeFs[s][i] - f0s; return Math.hypot(df, du) > thr; };
     for (let i = onset; i < n - hold; i++) { let ok = true; for (let k = 0; k <= hold; k++) if (!moved(i + k)) { ok = false; break; } if (ok) return Math.max(onset, i - 1); } return -1; };
   const rearOff = leave(rear), frontOff = leave(front);
-  if (frontOff < 0) { c.warn.push("The front foot never left the block in this clip — film a little longer after the start."); return; }
+  if (frontOff < 0) { partial(onset - 1, "The front foot never left the block in the analysed frames — the clip ends (or the athlete was lost) during the push. 'Set' angles are shown; film a little longer after the start."); return; }
   const exitA = snap(frontOff, true);
   const inc = (s, k, i) => 180 - A[s][k][i];                // included angle (180 = straight), as reported in start research
   const shM = i => (c.F(11, i) + c.F(12, i)) / 2, wrM = i => (c.F(15, i) + c.F(16, i)) / 2;
@@ -424,7 +427,7 @@ function blockStart(c, out) {
         metric(out, "PmaxkgV", "Pmax from video", fv.Pmaxkg, "W/kg", { dp: 1 }); out.fvVideo = fv; } catch (e) { } } }
   // first steps after block exit, reusing the running engine
   const ground = groundLine(c, ["L", "R"]); out.ground = ground;
-  const csAll = contacts(c, ground, .055 * c.legLen).filter(x => x.td > frontOff + 1 && !x.edge), cs = csAll.slice(0, 4);
+  const csAll = contacts(c, ground, .055 * c.legLen).filter(x => x.td > frontOff + 1 && !x.edge && (x.to - x.td + 1) / fs <= .35), cs = csAll.slice(0, 4);
   out.events = csAll.map(x => ({ side: x.side, td: x.td, to: x.to, auto: true })).concat([{ side: "B", td: onset, to: frontOff, auto: true, label: "Block phase" }]);
   if (cs.length >= 1) runningFromEvents(c, out, cs, c.REFS.sprint_accel || {});
   else { c.warn.push("First steps weren't found — keep the first 2–3 steps in frame for touchdown and contact analysis."); return; }
@@ -1053,14 +1056,25 @@ Tracker.prototype.step = function (list) {
     t.v = t.seen ? { x: .6 * t.v.x + .4 * vx, y: .6 * t.v.y + .4 * vy } : { x: vx, y: vy }; t.b = b; t.gap = 0; t.seen = true; t.det = di; }
   this.tracks.forEach((t, ti) => { if (!usedT.has(ti)) { t.gap++; t.det = -1; } });
   dets.forEach((b, di) => { if (!usedD.has(di)) this.tracks.push({ id: this.next++, b, v: { x: 0, y: 0 }, gap: 0, seen: false, det: di }); });
+  this.tracks.forEach(t => { if (t.det >= 0) t.age = (t.age || 0) + 1; });
   this.tracks = this.tracks.filter(t => t.gap < (t.id === this.target ? 90 : 20));
-  const tt = this.tracks.find(t => t.id === this.target); return tt ? tt.det : -1;
+  let tt = this.tracks.find(t => t.id === this.target);
+  if (tt && tt.det >= 0) { this.last = tt.b; this.lostFor = 0; return tt.det; }
+  // Re-acquire: the athlete was lost (blur, crouch → upright, panning). Take the detection most like the last
+  // known athlete box that isn't another person we've been following for a while.
+  this.lostFor = (this.lostFor || 0) + 1;
+  if (this.last && this.lostFor >= 3) { const L = this.last; let best = null, bc = Infinity;
+    for (const t of this.tracks) { if (t.det < 0 || t.id === this.target || (t.age || 0) > Math.max(12, this.lostFor + 2)) continue;   // established other people are skipped
+      const b = t.b, sz = Math.abs(Math.log(b.h / L.h)); if (sz > Math.log(3)) continue;
+      const c = .5 * Math.abs(b.cx - L.cx) * this.ar / L.h + .3 * Math.abs(b.cy - L.cy) / L.h + .6 * sz; if (c < bc) { bc = c; best = t; } }
+    if (best && bc < 3) { if (tt) this.tracks = this.tracks.filter(q => q !== tt); this.target = best.id; this.last = best.b; this.lostFor = 0; this.reacq = (this.reacq || 0) + 1; return best.det; } }
+  return tt ? tt.det : -1;
 };
 /* Start by choosing the athlete: by tap position, else the tallest person. */
 Tracker.prototype.start = function (list, tap) { this.tracks = []; this.step(list);
   const di = tap ? personAt(list, tap.x, tap.y, this.ar) : largestPerson(list, this.ar); const t = this.tracks.find(q => q.det === di);
-  this.target = t ? t.id : null; return di; };
+  this.target = t ? t.id : null; this.last = t ? t.b : null; this.lostFor = 0; return di; };
 
-const API = { EVREF, Tracker, box, pickPerson, largestPerson, personAt, sprintFV, simTime, reverseFV, timeAt, analyse, REF, EX, ZONES, zoneOf, pct1rm, lvProfile, grade, springMass, reverseSprint, reverseJump, reversePace, lowpass, fillGaps, SIDES, symIdx, mean, median };
+const API = { plausible, EVREF, Tracker, box, pickPerson, largestPerson, personAt, sprintFV, simTime, reverseFV, timeAt, analyse, REF, EX, ZONES, zoneOf, pct1rm, lvProfile, grade, springMass, reverseSprint, reverseJump, reversePace, lowpass, fillGaps, SIDES, symIdx, mean, median };
 if (typeof module !== "undefined" && module.exports) module.exports = API; else root.BIO = API;
 })(typeof self !== "undefined" ? self : this);

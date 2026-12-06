@@ -150,6 +150,7 @@ function gate() { const need = $("ath").value !== "me" && !$("consent").checked;
 
 /* ---------- pick the athlete (multi-person videos) ---------- */
 let PICK = null, pickList = null;
+async function peopleAtStart() { try { const lm = await load($("model").value); prev.pause(); await seek(prev, trim[0] + .001); tsBase += 50; const r = lm.detectForVideo(prev, tsBase); return (r.landmarks || []).map(p => p.map(q => [q.x, q.y, q.visibility ?? 1])); } catch (e) { return []; } }
 function pickTxt(msg) { $("pickInfo").textContent = msg || (PICK ? "✓ Athlete selected — Jarvis will follow only this person." : "If other people are in the video, tap the athlete so Jarvis follows only them. (Otherwise the tallest person is used.)"); $("athBtn").textContent = PICK ? "👤 Change athlete" : "👤 Pick the athlete"; }
 function prevMap() { const r = prev.getBoundingClientRect(), W = prev.videoWidth, H = prev.videoHeight, s = Math.min(r.width / W, r.height / H); return { r, W, H, s, ox: (r.width - W * s) / 2, oy: (r.height - H * s) / 2 }; }
 $("athBtn").onclick = async () => {
@@ -191,6 +192,10 @@ $("goBtn").onclick = async () => {
   if (!(rec > 0 && play > 0)) return toast("Check the frame rate settings");
   saveProfile(); stop = false; $("goBtn").disabled = true; $("stopBtn").hidden = false; $("progWrap").hidden = false;
   try {
+    if (!PICK) {   // several people at the start and nobody picked → ask, never guess (the tallest person is often an official)
+      const pl = await peopleAtStart();
+      if (pl.length > 1) { toast(`${pl.length} people at the start — tap the athlete, then press Analyse again.`); $("athBtn").click(); return; }
+      if (pl.length === 1) { const b = BIO.box(pl[0]); PICK = { x: b.cx, y: b.cy }; pickTxt("✓ Only one person at the start — selected."); } }
     const lm = await load($("model").value), v = $("vid");
     if (v.readyState < 1) await new Promise(r => v.onloadedmetadata = r);
     const total = Math.max(1, Math.floor((trim[1] - trim[0]) * play)), maxF = Math.max(30, num($("maxF").value) || 600);
@@ -218,6 +223,9 @@ $("goBtn").onclick = async () => {
     OPT = currentOpt(rec / stride); OPT.crowd = crowd; OPT.lostFrac = nF ? lost / nF : 0;
     if (stride > 1) toast(`Clip was long — analysed every ${stride}th frame (${(rec / stride).toFixed(0)} fps). Trim the clip for full detail.`);
     run();
+    const tailLost = (frames.length - 1 - b) / (rec / stride), headLost = a / (rec / stride);
+    if (tailLost > .4) OUT.warnings.unshift(`Jarvis lost the athlete ${(times[b] - trim[0]).toFixed(1)} s into the clip — the last ${tailLost.toFixed(1)} s weren't analysed${OUT.opt.mode === "sprint_block" ? ", so the drive out of the blocks and the first steps may be missing" : ""}. Use the Heavy pose model, film at 120–240 fps, keep the athlete large in frame, and tap 👤 Pick the athlete.`);
+    if (headLost > .4) OUT.warnings.unshift(`The athlete wasn't found for the first ${headLost.toFixed(1)} s of the clip.`);
     if (crowd) OUT.warnings.unshift(`${crowd} frames had more than one person — Jarvis followed ${PICK ? "the athlete you picked" : "the tallest person (tap 👤 Pick the athlete to choose)"}${lost ? `; the athlete was hidden or unclear in ${lost} of ${nF} analysed frames (short gaps filled, long gaps left out)` : ""}.`);
     renderReport();
     $("progTxt").textContent = `Done: ${RAW.frames.length} frames in ${((performance.now() - t0) / 1000).toFixed(0)} s.`;
@@ -419,27 +427,30 @@ function kfSpecs() {
   const dist = (k, a, b, label) => { const m = M(k); return m && isFinite(m.value) ? { t: "dist", a, b, m, label } : null; };
   const add = (i, title, items, phase) => { if (i != null && i >= 0 && i < OUT.n) specs.push({ i, title, phase: phase || "", items: items.filter(Boolean) }); };
   const RA = (() => { const r = JSON.parse(JSON.stringify(BIO.REF || {})); for (const k in B.refs || {}) Object.assign(r[k] = r[k] || {}, B.refs[k]); return r; })();
-  const sv = (value, unit, ref, dp) => isFinite(value) ? { value, unit, dp: dp ?? (unit === "m" ? 2 : 0), ref, status: ref ? BIO.grade(value, ref) : "info" } : null;
+  // still values: impossible numbers (lost/swapped landmarks) are shown as "Check", never graded
+  const RNG = { trunk: [-30, 100], incKnee: [20, 181], bend: [-5, 165], sep: [-10, 170], yield: [-5, 60] };
+  const sv = (value, unit, ref, dp, key) => { if (!isFinite(value)) return null; const r = RNG[key], bad = r ? (value < r[0] || value > r[1]) : key ? !BIO.plausible(key, value, unit) : false;
+    return { value, unit, dp: dp ?? (unit === "m" ? 2 : 0), ref: bad ? null : ref, status: bad ? "implaus" : ref ? BIO.grade(value, ref) : "info", implausible: bad }; };
   const I = (t, a, b, x, m, label) => !m ? null : t === "ang" ? { t, a, b, c: x, m, label } : t === "seg" ? { t, a, b, ref: x, m, label } : { t, a, b, m, label };
   const AN = OUT.angles, incK = (s, i) => 180 - AN[s].knee[i], side = s => s === "L" ? "left" : "right";
   // one step: touchdown, (mid-stance), toe-off, (flight = biggest thigh split before the next touchdown)
   const stepFrames = (st, k, RF, phase, full) => { const T = S[st.side], nx = (OUT.steps || [])[k + 1];
-    add(st.td, `Step ${k + 1} · touchdown (${side(st.side)} foot)`, [I("seg", T.kn, T.an, "v", sv(st.shinTD, "°", RF.shinTD), "Shin"), I("ang", T.hip, T.kn, T.an, sv(st.kneeTD, "°", RF.kneeTD), "Knee bend"),
-      I("seg", "hipM", "shM", "v", sv(st.trunkTD, "°", RF.trunkTD), "Trunk"), I("dist", T.toe, "com", null, sv(st.tdd, "m", RF.tdd), "Foot vs CoM")], phase);
-    if (full) add(Math.round((st.td + st.to) / 2), `Step ${k + 1} · mid-stance`, [I("ang", T.hip, T.kn, T.an, sv(st.kneeYield, "°", RF.kneeYield), "Knee yield"), I("seg", "hipM", "shM", "v", sv(AN.trunk[Math.round((st.td + st.to) / 2)], "°"), "Trunk")], phase);
-    add(st.to, `Step ${k + 1} · toe-off`, [I("seg", "hipM", "shM", "v", sv(st.trunkTO, "°", RF.trunkTO), "Trunk"), I("ang", "knL", "hipM", "knR", sv(st.sepTO, "°", RF.sepTO), "Thigh split"), I("ang", T.hip, T.kn, T.an, sv(incK(st.side, st.to), "°"), "Push knee")], phase);
+    add(st.td, `Step ${k + 1} · touchdown (${side(st.side)} foot)`, [I("seg", T.kn, T.an, "v", sv(st.shinTD, "°", RF.shinTD, 0, "shinTD"), "Shin"), I("ang", T.hip, T.kn, T.an, sv(st.kneeTD, "°", RF.kneeTD, 0, "kneeTD"), "Knee bend"),
+      I("seg", "hipM", "shM", "v", sv(st.trunkTD, "°", RF.trunkTD, 0, "trunk"), "Trunk lean"), I("dist", T.toe, "com", null, sv(st.tdd, "m", RF.tdd, 2, "tdd"), "Foot vs CoM")], phase);
+    if (full) add(Math.round((st.td + st.to) / 2), `Step ${k + 1} · mid-stance`, [I("ang", T.hip, T.kn, T.an, sv(st.kneeYield, "°", RF.kneeYield, 0, "yield"), "Knee yield"), I("seg", "hipM", "shM", "v", sv(AN.trunk[Math.round((st.td + st.to) / 2)], "°", null, 0, "trunk"), "Trunk lean")], phase);
+    add(st.to, `Step ${k + 1} · toe-off`, [I("seg", "hipM", "shM", "v", sv(st.trunkTO, "°", RF.trunkTO, 0, "trunk"), "Trunk lean"), I("ang", "knL", "hipM", "knR", sv(st.sepTO, "°", RF.sepTO, 0, "sep"), "Thigh split"), I("ang", T.hip, T.kn, T.an, sv(AN[st.side].knee[st.to], "°", null, 0, "bend"), "Push-knee bend")], phase);
     if (full && nx && nx.td > st.to + 1) { let fi = st.to + 1, best = -1; for (let i = st.to + 1; i < nx.td; i++) { const v = Math.abs(AN.sep[i]); if (v > best) { best = v; fi = i; } }
       const o2 = st.side === "L" ? "R" : "L", O = S[o2];
-      add(fi, `Step ${k + 1} · flight (knee lift)`, [I("ang", "knL", "hipM", "knR", sv(best, "°"), "Thigh split"), I("ang", O.hip, O.kn, O.an, sv(incK(o2, fi), "°"), "Swing knee")], phase); } };
+      add(fi, `Step ${k + 1} · flight (knee lift)`, [I("ang", "knL", "hipM", "knR", sv(best, "°", null, 0, "sep"), "Thigh split"), I("ang", O.hip, O.kn, O.an, sv(AN[o2].knee[fi], "°", null, 0, "bend"), "Swing-knee bend")], phase); } };
   const stepsSeq = (RF, firstN, firstFull, phase1) => { const ST = OUT.steps || [];
     ST.slice(0, firstN).forEach((st, k) => stepFrames(st, k, RF, phase1, firstFull));
     const rest = ST.slice(firstN), last = rest.filter(x => isFinite(x.tf)).slice(-1)[0] || rest.slice(-1)[0];
     if (last) { const k = ST.indexOf(last); stepFrames(last, k, mode === "sprint_block" ? {} : RF, `Later running — step ${k + 1} of ${ST.length}`, true); } };
   if (mode === "sprint_block" && OUT.block) { const b = OUT.block, F = S[b.front], R = S[b.rear], ph = "Block phase";
-    if (b.marks >= 0) add(b.marks, "Starting block position ('On your marks')", [I("ang", R.hip, R.kn, R.an, sv(incK(b.rear, b.marks), "°"), "Rear knee"), I("ang", F.hip, F.kn, F.an, sv(incK(b.front, b.marks), "°"), "Front knee"), I("seg", "hipM", "shM", "h", sv(AN.trunk[b.marks] - 90, "°"), "Trunk")], ph);
-    add(b.set, "'Set' position", [ang("rearKneeSet", R.hip, R.kn, R.an, "Rear knee"), ang("frontKneeSet", F.hip, F.kn, F.an, "Front knee"), ang("frontHipSet", "shM", F.hip, F.kn, "Front hip"), seg("trunkSet", "hipM", "shM", "h", "Trunk")], ph);
-    if (b.rearOff >= 0) add(b.rearOff, "Rear foot leaves the block", [I("ang", F.hip, F.kn, F.an, sv(incK(b.front, b.rearOff), "°"), "Front knee"), I("seg", "hipM", "shM", "h", sv(90 - AN.trunk[b.rearOff], "°"), "Trunk"), I("ang", "knL", "hipM", "knR", sv(Math.abs(AN.sep[b.rearOff]), "°"), "Thigh split")], ph);
-    add(b.frontOff, "Block exit (front foot off)", [seg("pushAng", F.toe, "com", "h", "Push-off"), seg("trunkExit", "hipM", "shM", "h", "Trunk"), ang("frontKneeExit", F.hip, F.kn, F.an, "Front knee")], ph);
+    if (b.marks >= 0) add(b.marks, "Starting block position ('On your marks')", [I("ang", R.hip, R.kn, R.an, sv(incK(b.rear, b.marks), "°", null, 0, "incKnee"), "Rear knee"), I("ang", F.hip, F.kn, F.an, sv(incK(b.front, b.marks), "°", null, 0, "incKnee"), "Front knee"), I("seg", "hipM", "shM", "h", sv(AN.trunk[b.marks] - 90, "°", null, 0, "trunkSet"), "Trunk vs ground")], ph);
+    add(b.set, "'Set' position", [ang("rearKneeSet", R.hip, R.kn, R.an, "Rear knee"), ang("frontKneeSet", F.hip, F.kn, F.an, "Front knee"), ang("frontHipSet", "shM", F.hip, F.kn, "Front hip"), seg("trunkSet", "hipM", "shM", "h", "Trunk vs ground")], ph);
+    if (b.rearOff >= 0) add(b.rearOff, "Rear foot leaves the block", [I("ang", F.hip, F.kn, F.an, sv(incK(b.front, b.rearOff), "°", null, 0, "incKnee"), "Front knee"), I("seg", "hipM", "shM", "h", sv(90 - AN.trunk[b.rearOff], "°", null, 0, "trunk"), "Trunk vs ground"), I("ang", "knL", "hipM", "knR", sv(Math.abs(AN.sep[b.rearOff]), "°", null, 0, "sep"), "Thigh split")], ph);
+    add(b.frontOff, "Block exit (front foot off)", [seg("pushAng", F.toe, "com", "h", "Push-off"), seg("trunkExit", "hipM", "shM", "h", "Trunk vs ground"), ang("frontKneeExit", F.hip, F.kn, F.an, "Front knee")], ph);
     stepsSeq(RA.sprint_accel || {}, 3, true, "First 3 steps — acceleration"); }
   else if (/sprint_block|sprint_accel|sprint_maxv|distance/.test(mode) && OUT.steps && OUT.steps.length) stepsSeq(RA[mode === "sprint_block" ? "sprint_accel" : mode] || {}, mode === "sprint_block" ? 4 : 2, mode !== "sprint_block", /sprint_accel|sprint_block/.test(mode) ? "Acceleration steps" : mode === "sprint_maxv" ? "Max-velocity steps" : "Running steps");
   else if (mode === "jump" && OUT.jump) { const N = S[OUT.near];
@@ -524,7 +535,7 @@ async function keyframes() {
   }
   if (tok !== kfToken) return; kfShow(); if (haveVid) goFrame(keep);
 }
-function startTimeline() { if (!OUT || !OUT.block || OUT.block.onset < 0) return OUT && OUT.block ? `<p class="note">Block timing couldn't be measured in this clip (athlete missing around the gun) — 'set' and the steps are shown below.</p>` : ""; const b = OUT.block, fs = OUT.fps, ms = i => Math.round((i - b.onset) / fs * 1000), ST = OUT.steps || [];
+function startTimeline() { if (!OUT || !OUT.block || OUT.block.onset < 0) return OUT && OUT.block ? `<p class="note">Block timing couldn't be measured in this clip (athlete missing around the gun) — 'On your marks' and 'set' are shown below. Block times and steps need the drive out of the blocks in the clip.</p>` : ""; const b = OUT.block, fs = OUT.fps, ms = i => Math.round((i - b.onset) / fs * 1000), ST = OUT.steps || [];
   const ev = []; if (b.marks >= 0) ev.push(["On your marks", ms(b.marks), b.marks]); ev.push(["Set (last still frame)", ms(b.set), b.set], ["First movement", 0, b.onset]);
   if (b.rearOff >= 0) ev.push(["Rear foot off", ms(b.rearOff), b.rearOff]); ev.push(["Block exit", ms(b.frontOff), b.frontOff]);
   ST.forEach((st, k) => ev.push([`Step ${k + 1} ${st.side} · contact ${Math.round(st.tc * 1000)} ms${isFinite(st.tf) ? ` · flight ${Math.round(st.tf * 1000)} ms` : ""}`, ms(st.td), st.td]));
@@ -536,7 +547,7 @@ function kfShow() { const card = $("kfCard"); if (!card) return; if (!KF.length)
   $("kf").innerHTML = KF.map(k => { const head = k.phase && k.phase !== ph ? `<h3 class="kfph">${esc(k.phase)}</h3>` : ""; ph = k.phase || ph;
     return head + `<figure class="kff"><img src="${k.url}" alt="${esc(k.title)} with joint angles marked"><figcaption><b>${esc(k.title)}</b> ${k.items.map(it => { const m = it.m, st = m.implausible ? "implaus" : m.status || "info";
     return `<span class="tag ${st}">${esc(it.label)} ${fmt(m.value, m.unit === "m" ? 2 : m.dp ?? 0)}${m.unit === "°" ? "°" : " " + esc(m.unit || "")}</span>`; }).join(" ")}${k.items.some(it => it.m && it.m.ref && isFinite(it.m.ref.lo)) ? `<div class="kfsc">${k.items.filter(it => it.m && it.m.ref && isFinite(it.m.ref.lo) && it.m.status !== "implaus").map(it => `<div class="kfs"><span>${esc(it.label)} <i class="note">${it.m.ref.guide ? "guide" : "target"} ${refTxt(it.m.ref)}</i></span>${scaleBar(Object.assign({ label: it.label }, it.m), true)}</div>`).join("")}</div>` : ""}</figcaption></figure>`; }).join("")
-    + `<p class="note" style="grid-column:1/-1">Red = work on, amber = watch, green = on target, grey/blue = measured, no target. Dashed lines are the vertical/horizontal reference.</p>`; }
+    + `<p class="note" style="grid-column:1/-1">Red = work on, amber = watch, green = on target, blue = measured (no target), grey "Check" = not measurable on this frame. Block-phase knee and hip angles: 180° = straight. Step frames: knee <b>bend</b>, 0° = straight. "Trunk vs ground" = angle to the horizontal; "Trunk lean" = forward lean from vertical. Dashed lines are the vertical/horizontal reference.</p>`; }
 
 
 /* ---------- angles on any single frame (photo or pinned video frame) ---------- */

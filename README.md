@@ -100,6 +100,16 @@ Video biomechanics on the phone. Open from the "Biomech Lab →" link in the Jar
 - **📌 Add this frame to report** (Viewer): pins any video frame, marked up the same way, into Key positions.
 - Key-position stills, photo checks and pinned frames all use one renderer on the real image, cropped around the athlete; Export full data keeps the marked stills.
 
+### Biomech Lab v3.4 (6 Dec 2026) — fixes from Rajesh's real report
+- Tracker re-acquires the athlete after he is lost (blur, crouch → upright, panning). Previously, after about 1 s undetected he was never picked up again, so the drive out of the blocks and the first steps were cut from the data.
+- If more than one person is in the first frame and nobody was picked, Jarvis asks you to tap the athlete before analysing (the "tallest person" default could pick a standing official).
+- Warning when the athlete is lost before the clip ends ("lost 1.9 s in — the last 2.1 s weren't analysed").
+- A start only counts if a foot leaves the block soon after (the rise from 'marks' to 'set' is no longer taken as the start).
+- Steps only after the start, with realistic contact times (block-foot jitter is no longer shown as "step 1/2").
+- If the drive isn't in the data, the report still shows 'On your marks' and 'Set' (last still frame) with scales, and says why block times and steps are missing.
+- Impossible values on the stills (e.g. trunk −151°) show "Check" and are never graded.
+- Clear conventions: "Trunk vs ground" (block phase) and "Trunk lean" (from vertical, steps); step frames show knee bend (0° = straight).
+
 ### Biomech Lab v3.3 (6 Dec 2026) — full report on real-world clips + reference scales
 - Fixes the empty report: on clips with many missing frames (athlete hidden/blurred, panning, 60 fps) v3.1/v3.2 found no start and showed ~1 value. Start detection now bridges gaps, and every angle is read from the nearest frame where the athlete is really seen.
 - First movement found from any-direction movement away from 'set', scaled to the clip's own jitter (exact on clean clips).
