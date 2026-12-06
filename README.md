@@ -100,6 +100,15 @@ Video biomechanics on the phone. Open from the "Biomech Lab →" link in the Jar
 - **📌 Add this frame to report** (Viewer): pins any video frame, marked up the same way, into Key positions.
 - Key-position stills, photo checks and pinned frames all use one renderer on the real image, cropped around the athlete; Export full data keeps the marked stills.
 
+### Biomech Lab v3.5 (6 Dec 2026) — accuracy guard-rails from Rajesh's v3.4 report
+- Headline cards never show impossible values (e.g. block time 0.000 s, rear knee 207°): they show "Check — not measurable".
+- A block phase shorter than 0.1 s is rejected (no fake block exit/steps on the same frame as 'set').
+- First-step contact (0.09–0.35 s) and touchdown distance (±0.35 m) must be physically possible before they can be graded "OK".
+- Centre-of-mass height in 'set' is now measured above the feet (was measured from the bottom of the picture).
+- Clips that are both very poor (score < 25) and damaged (≥5 impossible values, athlete seen in < 45% of frames, or no still 'set') are not graded: no score, colours, lever or plan; values listed for reference.
+- If no still 'set' can be found, the report shows the first frame where the athlete was detected (never a wrong frame labelled 'set').
+- Joint-range table flags impossible ranges/speeds as "Check".
+
 ### Biomech Lab v3.4 (6 Dec 2026) — fixes from Rajesh's real report
 - Tracker re-acquires the athlete after he is lost (blur, crouch → upright, panning). Previously, after about 1 s undetected he was never picked up again, so the drive out of the blocks and the first steps were cut from the data.
 - If more than one person is in the first frame and nobody was picked, Jarvis asks you to tap the athlete before analysing (the "tallest person" default could pick a standing official).

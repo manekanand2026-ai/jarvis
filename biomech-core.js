@@ -177,7 +177,7 @@ function analyse(raw, opt) {
   general(ctx, out);
   applyEventRefs(ctx, out);
   quality(ctx, out);
-  out.plan = buildPlan(out, mode); if (out.quality.lowConf) out.plan.forEach(p => p.lowConf = true);
+  out.plan = out.quality.unusable ? [] : buildPlan(out, mode); if (out.quality.lowConf) out.plan.forEach(p => p.lowConf = true);
   if (o.view !== "side" && /sprint|distance|lift/.test(mode)) warn.push("Running and lifting metrics need a side-on camera (90° to the direction of travel).");
   if (o.camera === "pan" && /sprint|distance/.test(mode)) warn.push("Panning camera: speed and step length come from the known speed you entered; all angles and timings are still valid.");
   return out;
@@ -205,7 +205,7 @@ const PLAUS = {
   rwFlight: [0, .2], rwKneeTD: [100, 190], rwKneeVert: [100, 190], rwLegal: [0, 100],
   relAngle: [-10, 80], relSpeed: [2, 35], relHeight: [.5, 3.2]
 };
-const PLAUS_MODE = { jump: { tf: [.05, .95], depth: [2, 80] }, dropjump: { tc: [.1, .8], tf: [.05, .95] }, lift: { depth: [-60, 40] } };
+const PLAUS_MODE = { sprint_block: { tc: [.09, .35], tdd: [-.35, .35], tf: [0, .2] }, sprint_accel: { tc: [.08, .3], tdd: [-.35, .35] }, jump: { tf: [.05, .95], depth: [2, 80] }, dropjump: { tc: [.1, .8], tf: [.05, .95] }, lift: { depth: [-60, 40] } };
 function plausible(key, value, unit) { if (!isNum(value)) return false; const r = (PLAUS_MODE[CURMODE] || {})[key] || PLAUS[key] || PLAUS[String(key).replace(/Late$/, "")];
   if (r) return value >= r[0] && value <= r[1]; if (/^pk\d/.test(key)) return value > 5 && value < 6000; if (unit === "°") return value > -185 && value < 185; return true; }
 function metric(out, key, label, value, unit, extra) { const m = Object.assign({ key, label, value, unit }, extra || {});
@@ -360,6 +360,8 @@ function blockStart(c, out) {
   // Partial report when the block exit isn't in the data: 'set' = the last still frame, 'marks' = an earlier still with a lower CoM
   const still0 = i => seen(i) && Math.abs(relV[i]) < .15 && Math.abs(vu[i]) < .15;
   const partial = (upto, msg) => { c.warn.push(msg); let st = -1; for (let i = Math.min(n - 1, upto); i >= 0; i--) if (still0(i)) { st = i; break; }
+    if (st < 0) { const f0 = [...Array(n).keys()].find(seen); out.block = { marks: -1, set: -1, first: f0 ?? -1, onset: -1, drive: -1, rearOff: -1, frontOff: -1, front, rear, partial: true };
+      c.warn.push("No still 'set' position could be identified (landmarks too unsteady while crouched) — the first frame where the athlete was detected is shown instead, without set targets."); return; }
     if (st < 0) return; let mk = -1; { let j = st; while (j > 0 && (still0(j) || !seen(j))) j--; let lo = Infinity, li = -1; for (let i = 0; i <= j; i++) if (seen(i) && com.u[i] < lo) { lo = com.u[i]; li = i; } if (li >= 0 && com.u[st] - lo > .05) mk = li; }
     out.block = { marks: mk, set: st, onset: -1, drive: -1, rearOff: -1, frontOff: -1, front, rear, partial: true };
     const inc = (s, k, i) => 180 - A[s][k][i], M0 = (k, l, v, u, dp) => metric(out, k, l, v, u, { dp, ref: ref[k], status: grade(v, ref[k]) });
@@ -379,6 +381,7 @@ function blockStart(c, out) {
   const pre = relV.slice(Math.max(0, onset - Math.round(fs * .3)), onset).map(Math.abs);
   if (onset < Math.max(2, fs * .08) || !pre.length || median(pre) > .25) {   // no still 'set' before the drive: the clip began after the gun
     c.warn.push("The clip starts after the athlete was already moving, so the 'set' position and block phase can't be measured. Start recording in 'set' (before the gun). The steps below are still analysed.");
+    { const f0 = [...Array(n).keys()].find(seen); out.block = { marks: -1, set: -1, first: f0 ?? -1, onset: -1, drive: -1, rearOff: -1, frontOff: -1, front, rear, partial: true, late: true }; }
     const ground = groundLine(c, ["L", "R"]); out.ground = ground; const cs = contacts(c, ground, .055 * c.legLen).filter(x => !x.edge && x.td >= drive && (x.to - x.td + 1) / fs >= .05 && (x.to - x.td + 1) / fs <= .35);
     out.events = cs.map(x => ({ side: x.side, td: x.td, to: x.to, auto: true }));
     if (cs.length) { runningFromEvents(c, out, cs, c.REFS.sprint_accel || {}); out.steps.forEach((x, k) => x.phase = k < 4 ? "first" : "later"); }
@@ -392,6 +395,7 @@ function blockStart(c, out) {
     const moved = i => { const du = toeUs[s][i] - u0, df = pan ? 0 : toeFs[s][i] - f0s; return Math.hypot(df, du) > thr; };
     for (let i = onset; i < n - hold; i++) { let ok = true; for (let k = 0; k <= hold; k++) if (!moved(i + k)) { ok = false; break; } if (ok) return Math.max(onset, i - 1); } return -1; };
   const rearOff = leave(rear), frontOff = leave(front);
+  if (frontOff >= 0 && frontOff - onset < Math.max(2, fs * .1)) { partial(onset - 1, "The block phase (first movement → front foot off) was too short to be real — the athlete was missing or mis-detected at the start, so block times, block exit and the first steps aren't shown. 'Set' angles are shown if they could be measured."); return; }
   if (frontOff < 0) { partial(onset - 1, "The front foot never left the block in the analysed frames — the clip ends (or the athlete was lost) during the push. 'Set' angles are shown; film a little longer after the start."); return; }
   const exitA = snap(frontOff, true);
   const inc = (s, k, i) => 180 - A[s][k][i];                // included angle (180 = straight), as reported in start research
@@ -402,7 +406,6 @@ function blockStart(c, out) {
   const M = (k, l, v, u, dp, extra) => metric(out, k, l, v, u, Object.assign({ dp, ref: ref[k], status: grade(v, ref[k]) }, extra || {}));
   M("bvel", "Block velocity (CoM speed leaving the blocks)", vb, "m/s", 2, { extra: pan ? "Panning camera: measured against the front block foot — indicative; use a fixed camera for testing" : "Main measure of start performance — compare with the athlete's own best" });
   M("btime", "Block time (first movement → front foot off)", bt, "s", 3);
-  if (frontOff - onset < Math.max(2, fs * .1)) c.warn.push("The block phase (first movement → front foot leaving the block) wasn't visible — the athlete was missing or blurred at the start. Use a fixed tripod, slow motion, and start recording in 'set'.");
   if (rearOff >= 0 && frontOff > onset) M("rtime", "Rear-foot push time", (rearOff - onset) / fs, "s", 3, { extra: `${((rearOff - onset) / (frontOff - onset) * 100).toFixed(0)}% of block time` });
   M("bpow", "Block power (average horizontal, per kg)", .5 * vb * vb / bt, "W/kg", 1, { extra: "½·v² ÷ block time" });
   M("rearKneeSet", "Rear knee angle in 'set' (180 = straight)", inc(rear, "knee", set), "°", 0);
@@ -411,7 +414,8 @@ function blockStart(c, out) {
   M("rearHipSet", "Rear hip angle in 'set'", inc(rear, "hip", set), "°", 0);
   M("trunkSet", "Trunk to horizontal in 'set' (+ = hips above shoulders)", A.trunk[set] - 90, "°", 0);
   M("shHands", "Shoulders ahead of hands in 'set'", (shM(set) - wrM(set)) * 100, "cm", 0);
-  M("comSet", "Centre of mass height in 'set'", com.u[set], "m", 2);
+  { const gU = Math.min(...["L", "R"].flatMap(q => [c.U(SIDES[q].toe, set), c.U(SIDES[q].heel, set)]).filter(isNum));
+    if (isFinite(gU)) M("comSet", "Centre of mass height above the feet in 'set'", com.u[set] - gU, "m", 2); }
   M("pushAng", "Push-off angle at block exit (toe → CoM vs ground)", push, "°", 0);
   M("trunkExit", "Trunk angle to horizontal at block exit", 90 - A.trunk[exitA], "°", 0);
   M("frontKneeExit", "Front knee angle at block exit", inc(front, "knee", exitA), "°", 0);
@@ -511,6 +515,12 @@ function quality(c, out) {
   const level = score >= 75 ? "good" : score >= 50 ? "fair" : "poor", reliable = level !== "poor" && imp <= 2 && det >= .6;
   out.quality = { score, level, reliable, reasons, det, fps: fs, implausible: imp };
   out.quality.lowConf = !reliable;
+  const broken = imp >= 5 || det < .45 || (out.block && out.block.partial && out.block.set < 0);   // landmarks clearly damaged, or the key position never found
+  if (isNum(score) && score < 25 && broken) {   // far too poor to coach from: values shown, nothing graded
+    out.quality.unusable = true;
+    out.metrics.forEach(m => { if (!m.implausible) { m.status = "info"; m.lowConf = false; } });
+    out.cues = [{ s: "bad", t: `Data quality ${score}/100 — this clip is too poor to grade or coach from. The measured values are listed for reference only; no score, colours or training plan.`, d: ["Fixed tripod, side-on (90° to the lane), at hip height", "Slow motion (120–240 fps), bright light", "Only the athlete in frame, whole body and feet visible", "Heavy pose model; tap 👤 Pick the athlete", "Start recording in 'set' and keep filming 6–8 steps after the blocks"] }];
+  }
   if (!reliable) {   // keep the full report, but say clearly how far to trust it
     out.cues.unshift({ s: "bad", t: "Low-confidence clip: every value, colour and training suggestion below comes from poor video. Use it as a first look and confirm with a re-film before changing training.", d: ["Fixed tripod, side-on (90° to the lane), at hip height", "Slow motion (120–240 fps), bright light", "Only the athlete in frame, whole body and feet visible", "Start recording in 'set' and keep filming 6–8 steps after the blocks"] });
     out.metrics.forEach(m => { if (/ok|warn|bad/.test(m.status || "")) m.lowConf = true; });
