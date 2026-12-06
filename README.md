@@ -100,6 +100,11 @@ Video biomechanics on the phone. Open from the "Biomech Lab →" link in the Jar
 - **📌 Add this frame to report** (Viewer): pins any video frame, marked up the same way, into Key positions.
 - Key-position stills, photo checks and pinned frames all use one renderer on the real image, cropped around the athlete; Export full data keeps the marked stills.
 
+### Biomech Lab v3.6 (6 Dec 2026) — frames restored and expanded
+- Frame-by-frame sequence: up to 16 real frames evenly spaced across the analysed clip, each with front/rear knee bend, trunk lean and thigh split drawn on the image (all sprint, hurdle, jump, race-walk and change-of-direction modes).
+- Step frames are always shown again; on poor clips they are labelled "unverified (poor clip)" and not coloured.
+- Reports now carry up to 44 real-footage stills (v3.5 could show just 1 on a poor clip).
+
 ### Biomech Lab v3.5 (6 Dec 2026) — accuracy guard-rails from Rajesh's v3.4 report
 - Headline cards never show impossible values (e.g. block time 0.000 s, rear knee 207°): they show "Check — not measurable".
 - A block phase shorter than 0.1 s is rejected (no fake block exit/steps on the same frame as 'set').

@@ -430,9 +430,10 @@ function kfSpecs() {
   // still values: impossible numbers (lost/swapped landmarks) are shown as "Check", never graded
   const RNG = { trunk: [-30, 100], incKnee: [20, 181], bend: [-5, 165], sep: [-10, 170], yield: [-5, 60] };
   const sv = (value, unit, ref, dp, key) => { if (!isFinite(value)) return null; const r = RNG[key], bad = r ? (value < r[0] || value > r[1]) : key ? !BIO.plausible(key, value, unit) : false;
-    return { value, unit, dp: dp ?? (unit === "m" ? 2 : 0), ref: bad ? null : ref, status: bad ? "implaus" : ref ? BIO.grade(value, ref) : "info", implausible: bad }; };
+    return { value, unit, dp: dp ?? (unit === "m" ? 2 : 0), ref: bad ? null : ref, status: bad ? "implaus" : ref && !(OUT.quality && OUT.quality.unusable) ? BIO.grade(value, ref) : "info", implausible: bad }; };
   const I = (t, a, b, x, m, label) => !m ? null : t === "ang" ? { t, a, b, c: x, m, label } : t === "seg" ? { t, a, b, ref: x, m, label } : { t, a, b, m, label };
   const AN = OUT.angles, incK = (s, i) => 180 - AN[s].knee[i], side = s => s === "L" ? "left" : "right";
+  const UNV = !!(OUT.quality && (OUT.quality.unusable || OUT.quality.lowConf));
   // one step: touchdown, (mid-stance), toe-off, (flight = biggest thigh split before the next touchdown)
   const stepFrames = (st, k, RF, phase, full) => { const T = S[st.side], nx = (OUT.steps || [])[k + 1];
     add(st.td, `Step ${k + 1} · touchdown (${side(st.side)} foot)`, [I("seg", T.kn, T.an, "v", sv(st.shinTD, "°", RF.shinTD, 0, "shinTD"), "Shin"), I("ang", T.hip, T.kn, T.an, sv(st.kneeTD, "°", RF.kneeTD, 0, "kneeTD"), "Knee bend"),
@@ -452,8 +453,8 @@ function kfSpecs() {
     if (b.set >= 0) add(b.set, "'Set' position", [ang("rearKneeSet", R.hip, R.kn, R.an, "Rear knee"), ang("frontKneeSet", F.hip, F.kn, F.an, "Front knee"), ang("frontHipSet", "shM", F.hip, F.kn, "Front hip"), seg("trunkSet", "hipM", "shM", "h", "Trunk vs ground")], ph);
     if (b.rearOff >= 0) add(b.rearOff, "Rear foot leaves the block", [I("ang", F.hip, F.kn, F.an, sv(incK(b.front, b.rearOff), "°", null, 0, "incKnee"), "Front knee"), I("seg", "hipM", "shM", "h", sv(90 - AN.trunk[b.rearOff], "°", null, 0, "trunk"), "Trunk vs ground"), I("ang", "knL", "hipM", "knR", sv(Math.abs(AN.sep[b.rearOff]), "°", null, 0, "sep"), "Thigh split")], ph);
     add(b.frontOff, "Block exit (front foot off)", [seg("pushAng", F.toe, "com", "h", "Push-off"), seg("trunkExit", "hipM", "shM", "h", "Trunk vs ground"), ang("frontKneeExit", F.hip, F.kn, F.an, "Front knee")], ph);
-    if (!(OUT.quality && OUT.quality.unusable)) stepsSeq(RA.sprint_accel || {}, 3, true, "First 3 steps — acceleration"); }
-  else if (/sprint_block|sprint_accel|sprint_maxv|distance/.test(mode) && OUT.steps && OUT.steps.length && !(OUT.quality && OUT.quality.unusable)) stepsSeq(RA[mode === "sprint_block" ? "sprint_accel" : mode] || {}, mode === "sprint_block" ? 4 : 2, mode !== "sprint_block", /sprint_accel|sprint_block/.test(mode) ? "Acceleration steps" : mode === "sprint_maxv" ? "Max-velocity steps" : "Running steps");
+    stepsSeq(RA.sprint_accel || {}, 3, true, UNV ? "First 3 steps — unverified (poor clip)" : "First 3 steps — acceleration"); }
+  else if (/sprint_block|sprint_accel|sprint_maxv|distance/.test(mode) && OUT.steps && OUT.steps.length) stepsSeq(RA[mode === "sprint_block" ? "sprint_accel" : mode] || {}, mode === "sprint_block" ? 4 : 2, mode !== "sprint_block", /sprint_accel|sprint_block/.test(mode) ? "Acceleration steps" : mode === "sprint_maxv" ? "Max-velocity steps" : "Running steps");
   else if (mode === "jump" && OUT.jump) { const N = S[OUT.near];
     add(OUT.jump.bottom, "Bottom of countermovement", [ang("kneeBot", N.hip, N.kn, N.an, "Knee"), ang("hipBot", N.sh, N.hip, N.kn, "Hip"), seg("trunkBot", "hipM", "shM", "v", "Trunk"), o.view !== "side" ? ang("kvr", "knL", "hipM", "knR", "Knees") : null]);
     add(OUT.jump.flight[0], "Take-off", []); add(Math.min(OUT.n - 1, OUT.jump.flight[1] + 1), "Landing", [ang("kneeLand", N.hip, N.kn, N.an, "Knee")]); }
@@ -468,7 +469,15 @@ function kfSpecs() {
   else if (mode === "racewalk" && OUT.steps && OUT.steps.length) { const st = OUT.steps[0], T = S[st.side]; add(st.td, "First contact", [ang("rwKneeTD", T.hip, T.kn, T.an, "Knee")]); }
   else if (mode === "throw" && OUT.release != null) { add(OUT.release, "Release", []); }
   else { const ev = (OUT.events || []).slice(-1)[0]; add(ev ? ev.td : Math.round(OUT.n / 2), "Key moment", []); }
-  return specs.slice(0, 24);
+  // Frame-by-frame sequence: real frames at even time steps across the whole analysed clip
+  if (/sprint|distance|hurdle|takeoff|racewalk|cod/.test(mode)) { const seen = [...Array(OUT.n).keys()].filter(i => isFinite(AN.L.knee[i]) && isFinite(AN.R.knee[i]) && isFinite(AN.trunk[i]));
+    if (seen.length) { const N = Math.min(16, seen.length), b = OUT.block || {}, fr = b.front || "L", rr = fr === "L" ? "R" : "L", F = S[fr], Rr = S[rr], taken = new Set(specs.map(x => x.i));
+      const ph = `Frame-by-frame sequence — ${N} real frames, ${fmt((seen[seen.length - 1] - seen[0]) / OUT.fps / Math.max(1, N - 1), 2)} s apart`;
+      for (let k = 0; k < N; k++) { const i = seen[Math.round(k * (seen.length - 1) / Math.max(1, N - 1))]; if (taken.has(i)) continue; taken.add(i);
+        add(i, `${fmt(i / OUT.fps, 2)} s`, [I("ang", F.hip, F.kn, F.an, sv(AN[fr].knee[i], "°", null, 0, "bend"), `${mode === "sprint_block" ? "Front" : fr === "L" ? "Left" : "Right"} knee bend`),
+          I("ang", Rr.hip, Rr.kn, Rr.an, sv(AN[rr].knee[i], "°", null, 0, "bend"), `${mode === "sprint_block" ? "Rear" : rr === "L" ? "Left" : "Right"} knee bend`),
+          I("seg", "hipM", "shM", "v", sv(AN.trunk[i], "°", null, 0, "trunk"), "Trunk lean"), I("ang", "knL", "hipM", "knR", sv(Math.abs(AN.sep[i]), "°", null, 0, "sep"), "Thigh split")], ph); } } }
+  return specs.slice(0, 44);
 }
 function ptOf(id, i) { const X = OUT.X, Y = OUT.Y, mid = (a, b) => [(X[a][i] + X[b][i]) / 2, (Y[a][i] + Y[b][i]) / 2];
   if (id === "hipM") return mid(23, 24); if (id === "shM") return mid(11, 12); if (id === "com") return [OUT.com.x[i], OUT.com.y[i]];
